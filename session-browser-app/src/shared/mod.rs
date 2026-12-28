@@ -43,7 +43,10 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         assert_eq!(ret, -1, "cannot execute browser process");
     } else {
         let process_type = CefString::from(&cmd_line.switch_value(Some(&switch)));
-        assert!(ret >= 0, "cannot execute non-browser process: {process_type}");
+        assert!(
+            ret >= 0,
+            "cannot execute non-browser process: {process_type}"
+        );
         return;
     }
 
@@ -53,7 +56,12 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         ..Default::default()
     };
     assert_eq!(
-        initialize(Some(main_args), Some(&settings), Some(&mut app), sandbox_info),
+        initialize(
+            Some(main_args),
+            Some(&settings),
+            Some(&mut app),
+            sandbox_info
+        ),
         1
     );
 

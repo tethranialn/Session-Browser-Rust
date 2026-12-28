@@ -1,5 +1,5 @@
-use cef::*;
 use super::handler::SessionHandler;
+use cef::*;
 use std::sync::{Arc, Mutex};
 
 wrap_life_span_handler! {
@@ -24,4 +24,3 @@ wrap_life_span_handler! {
         }
     }
 }
-

@@ -4,7 +4,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{engine::cef::{SessionBrowserClient, SessionHandler}, sessions::SessionContext, ui::{branding, resources}};
+use super::{
+    engine::cef::{SessionBrowserClient, SessionHandler},
+    sessions::SessionContext,
+    ui::{branding, resources},
+};
 
 wrap_window_delegate! {
     struct SessionWindowDelegate {

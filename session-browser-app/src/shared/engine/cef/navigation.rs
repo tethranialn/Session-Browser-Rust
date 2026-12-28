@@ -1,5 +1,7 @@
 use cef::*;
-use session_browser_core::navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation};
+use session_browser_core::navigation::{
+    GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
+};
 
 wrap_request_handler! {
     pub(super) struct SessionNavigationRequestHandler {
@@ -53,4 +55,3 @@ wrap_request_handler! {
         }
     }
 }
-

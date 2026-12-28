@@ -1,5 +1,5 @@
-use cef::*;
 use super::handler::SessionHandler;
+use cef::*;
 use std::sync::{Arc, Mutex};
 
 wrap_task! {

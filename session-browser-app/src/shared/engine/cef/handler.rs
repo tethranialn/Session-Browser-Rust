@@ -1,6 +1,9 @@
-use cef::*;
+use super::{
+    platform::{platform_show_window, platform_title_change},
+    tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
+};
 use crate::shared::ui::branding;
-use super::{platform::{platform_show_window, platform_title_change}, tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask}};
+use cef::*;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 fn get_data_uri(data: &[u8], mime_type: &str) -> String {
@@ -40,7 +43,11 @@ impl SessionHandler {
         })
     }
 
-    pub(super) fn on_title_change(&mut self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+    pub(super) fn on_title_change(
+        &mut self,
+        browser: Option<&mut Browser>,
+        title: Option<&CefString>,
+    ) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         let title = title.map(CefString::to_string).unwrap_or_default();
@@ -209,4 +216,3 @@ impl SessionHandler {
         self.is_closing
     }
 }
-

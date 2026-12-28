@@ -16,4 +16,5 @@ pub use windows::{platform_show_window, platform_title_change};
 pub fn platform_show_window(_browser: Option<&mut cef::Browser>) {}
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub fn platform_title_change(_browser: Option<&mut cef::Browser>, _title: Option<&cef::CefString>) {}
+pub fn platform_title_change(_browser: Option<&mut cef::Browser>, _title: Option<&cef::CefString>) {
+}

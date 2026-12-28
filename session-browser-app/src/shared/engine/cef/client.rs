@@ -1,5 +1,8 @@
+use super::{
+    display::SessionDisplayHandler, handler::SessionHandler, lifecycle::SessionLifecycleHandler,
+    load::SessionLoadHandler, navigation::SessionNavigationRequestHandler,
+};
 use cef::*;
-use super::{display::SessionDisplayHandler, handler::SessionHandler, lifecycle::SessionLifecycleHandler, load::SessionLoadHandler, navigation::SessionNavigationRequestHandler};
 use session_browser_core::navigation::GroupNavigationPolicy;
 use std::sync::{Arc, Mutex};
 
@@ -29,4 +32,3 @@ wrap_client! {
         }
     }
 }
-
