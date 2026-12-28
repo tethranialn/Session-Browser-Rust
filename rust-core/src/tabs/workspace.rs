@@ -4,13 +4,12 @@ use crate::{
     navigation::{
         validate_navigation, GroupNavigationPolicy, NavigationError, ParsedNavigationTarget,
     },
-    profile_for_tab,
-    IdentityError, ProfileIdentity,
-};
-use crate::tabs::{
-    groups::{GroupKind, GroupRef, WorkspaceGroup},
-    snapshot::{WorkspaceSnapshot, WORKSPACE_SNAPSHOT_VERSION},
-    tabs::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
+    profile_for_tab, IdentityError, ProfileIdentity,
+    tabs::{
+        groups::{GroupKind, GroupRef, WorkspaceGroup},
+        snapshot::{WorkspaceSnapshot, WORKSPACE_SNAPSHOT_VERSION},
+        tabs::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
+    },
 };
 use std::fmt;
 
