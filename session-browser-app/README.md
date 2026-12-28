@@ -1,26 +1,47 @@
-# {session::browser} [R] — application prototype
+# {session::browser} [R] — application
 
-Windows-first CEF application prototype based on the upstream `CEF reference sample` flow from [tauri-apps/cef-rs](https://github.com/tauri-apps/cef-rs).
+Windows-first Rust/CEF browser application. The original Electron implementation remains the behavioural reference; no Electron production files or release workflow are modified by this branch.
 
-The app is split into domain layers (`application`, `engine/cef`, `sessions`, `features`, and `ui`). The current milestone includes:
-- a native Windows process hosting Chromium through CEF;
-- a bundled, offline-capable start page with web search and quick links to major AI services;
-- a `--url=...` command-line override for opening a specific page;
-- native Windows titles ending with `{session::browser} [R]`, plus a separate Rust-edition application icon;
-- an in-memory group/tab workspace implementing {session::browser} [R] profile identity rules;
-- CEF request contexts mapped to dedicated Rust profile directories, separate from Electron data;
-- a CEF navigation callback enforcing HTTP(S)-only URLs, rejecting URL credentials, and applying per-group domain policy;
-- GitHub update checks that require both the Windows setup EXE and its SHA-256 checksum.
+## Module layout
 
-The engine-independent core now also covers settings, recovery-safe persistence, account metadata, bookmarks, history, downloads, permission rules, cookie bundles, encrypted backups, sidebar/player state, extension manifest validation and tab layout/shortcuts. The CEF integration has been added to the app but still needs a successful Windows build and runtime smoke test before it is considered verified.
+```text
+src/shared/
+  application.rs            process/window composition and startup
+  engine/cef/               CEF client, navigation, display, lifecycle, tasks
+    platform/               native title/window integration per OS
+  sessions/                 workspace/profile to CEF RequestContext adapter
+  storage/                  validated state files and encrypted backup service
+  data/                     app-facing exports of data domain models
+  features/                 updater and feature adapters
+  ui/                       branding and typed UI presentation models
+```
 
-This is still a browser shell, not a feature-complete port of the Electron release. Visible tab controls, an address bar, full group management, session restoration, permissions, downloads and the rest of the {session::browser} [R] UI are subsequent milestones.
+The native CEF bootstrap and platform entry points live outside `shared/`. Domain rules remain in `rust-core`, so most validation and persistence logic is unit-testable without starting Chromium.
 
-Build on Windows after exporting the matching CEF binaries and setting `CEF_PATH`. Generate the multi-resolution app icon first (ImageMagick is required):
+## Implemented app behavior
+
+- Restores the saved first regular tab and its last known HTTP(S) URL. Anonymous tabs are not restored.
+- Writes workspace, settings, permission, account and library metadata to a Rust-only data directory with atomic replacement and validated fallback recovery.
+- Persists top-level navigation URLs and page titles to the owning tab and records safe HTTP(S) visits in history.
+- Creates persistent CEF request contexts per profile identity; anonymous contexts use no disk cache.
+- Uses CEF Views by default and enables the BrowserView's native toolbar in Chrome runtime style. `--use-native` selects the native platform host path.
+- Applies per-tab navigation policy and the `{session::browser} [R]` product title.
+- Provides tested models for tab/group presentation, address input, context menus, confirmation dialogs, start-page services and side-panel state.
+- Exports and restores validated workspace/settings/permissions/library state in a password-encrypted AES-GCM backup. Account metadata is optional; encrypted account payloads require a separate explicit opt-in.
+
+Backups do not yet include Chromium profile folders. The app does not yet expose a complete multi-BrowserView tab strip, permission prompt UI, CEF download manager, profile import/restore transaction, or the full Electron feature set.
+
+## Build on Windows
+
+Export the matching CEF binaries and set `CEF_PATH`. Generate the multi-resolution product icon (ImageMagick is required), then:
 
 ```powershell
 Set-Location session-browser-app
 magick resources/session_browser_r.svg -background none -define "icon:auto-resize=256,128,64,48,32,16" resources/session_browser_r.ico
 cargo generate-lockfile
+cargo fmt --all -- --check
+cargo test --locked --lib
 cargo build --release --locked --lib
 ```
+
+A successful compile is not a runtime smoke test. The complete installer test is performed by the Windows Actions pipeline.

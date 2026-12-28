@@ -5,6 +5,11 @@ run-name: "{session::browser} [R] build for ${{ github.sha }}"
 on:
   push:
     branches: ["main", "Sliced"]
+    paths:
+      - "rust-core/**"
+      - "session-browser-app/**"
+      - "packaging/**"
+      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 permissions:
