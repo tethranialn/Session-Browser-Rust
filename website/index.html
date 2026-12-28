@@ -245,11 +245,57 @@
         if (!response.ok) throw new Error("GitHub API status " + response.status);
 
         const releases = await response.json();
-        const release = releases.find(item =>
-          !item.draft &&
-          item.assets &&
-          item.assets.some(asset => asset.name === installerName)
-        );
+        function parseSemver(tag) {
+          const match = tag.replace(/^v/, "").match(
+            /^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$/
+          );
+          if (!match) return null;
+          return {
+            major: Number(match[1]),
+            minor: Number(match[2]),
+            patch: Number(match[3]),
+            prerelease: match[4] ? match[4].split(".") : null
+          };
+        }
+
+        function compareSemver(leftTag, rightTag) {
+          const left = parseSemver(leftTag);
+          const right = parseSemver(rightTag);
+          if (!left || !right) return 0;
+
+          for (const key of ["major", "minor", "patch"]) {
+            if (left[key] !== right[key]) return left[key] - right[key];
+          }
+
+          if (left.prerelease === null && right.prerelease !== null) return 1;
+          if (left.prerelease !== null && right.prerelease === null) return -1;
+          if (left.prerelease === null && right.prerelease === null) return 0;
+
+          const count = Math.max(left.prerelease.length, right.prerelease.length);
+          for (let index = 0; index < count; index++) {
+            const a = left.prerelease[index];
+            const b = right.prerelease[index];
+            if (a === undefined) return -1;
+            if (b === undefined) return 1;
+            if (a === b) continue;
+
+            const aNumeric = /^\\d+$/.test(a);
+            const bNumeric = /^\\d+$/.test(b);
+            if (aNumeric && bNumeric) return Number(a) - Number(b);
+            if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+            return a < b ? -1 : 1;
+          }
+          return 0;
+        }
+
+        const release = releases
+          .filter(item =>
+            !item.draft &&
+            parseSemver(item.tag_name) &&
+            item.assets &&
+            item.assets.some(asset => asset.name === installerName)
+          )
+          .sort((left, right) => compareSemver(right.tag_name, left.tag_name))[0];
 
         if (!release) {
           status.textContent = "Статус: установщик ещё не опубликован";
