@@ -1,0 +1,76 @@
+//! Recently visited page records and suggestions.
+use super::{library::LibraryError, validation::{clean_text, validate_web_url}};
+use serde::{Deserialize, Serialize};
+
+const MAX_HISTORY: usize = 10_000;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visited_at: i64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HistoryStore(Vec<HistoryEntry>);
+
+impl HistoryStore {
+    pub fn as_slice(&self) -> &[HistoryEntry] {
+        &self.0
+    }
+    pub fn record(&mut self, url: &str, title: &str, visited_at: i64) -> Result<(), LibraryError> {
+        validate_web_url(url)?;
+        if let Some(existing) = self.0.iter_mut().find(|entry| entry.url == url) {
+            existing.title = clean_text(title, 300);
+            existing.visited_at = visited_at;
+        } else {
+            self.0.push(HistoryEntry {
+                url: url.to_owned(),
+                title: clean_text(title, 300),
+                visited_at,
+            });
+        }
+        self.0
+            .sort_by_key(|entry| std::cmp::Reverse(entry.visited_at));
+        self.0.truncate(MAX_HISTORY);
+        Ok(())
+    }
+    pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&HistoryEntry> {
+        let query = query.trim().to_ascii_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        self.0
+            .iter()
+            .filter(|entry| {
+                entry.url.to_ascii_lowercase().contains(&query)
+                    || entry.title.to_ascii_lowercase().contains(&query)
+            })
+            .take(limit.min(20))
+            .collect()
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_updates_duplicate_urls_and_returns_recent_suggestions() {
+        let mut store = HistoryStore::default();
+        store.record("https://example.com/a", "First", 1).unwrap();
+        store.record("https://example.com/b", "Second", 2).unwrap();
+        store.record("https://example.com/a", "Updated", 3).unwrap();
+        assert_eq!(store.as_slice().len(), 2);
+        assert_eq!(store.as_slice()[0].title, "Updated");
+        assert_eq!(store.suggestions("example.com", 5).len(), 2);
+        store.clear();
+        assert!(store.as_slice().is_empty());
+    }
+}
