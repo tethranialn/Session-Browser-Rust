@@ -37,6 +37,66 @@ impl SessionContext {
         &mut self.workspace
     }
 
+    /// Add a normal-browser or isolated group to the workspace.
+    pub fn create_group(
+        &mut self,
+        group_id: impl Into<String>,
+        kind: GroupKind,
+        domain: Option<String>,
+    ) -> Result<(), WorkspaceError> {
+        self.workspace.create_group(group_id, kind, domain)
+    }
+
+    /// Add a dormant tab. Its CEF request context will be created on activation.
+    pub fn create_tab(
+        &mut self,
+        group_id: &str,
+        tab_id: impl Into<String>,
+        anonymous: bool,
+    ) -> Result<(), WorkspaceError> {
+        self.workspace.create_tab(group_id, tab_id, anonymous)
+    }
+
+    /// Select a tab without creating its CEF view until the application activates it.
+    pub fn select_tab(&mut self, tab_id: &str) -> Result<(), WorkspaceError> {
+        self.workspace.select_tab(tab_id)
+    }
+
+    /// Close a tab and release its CEF context when no remaining tab uses it.
+    ///
+    /// Persistent profile directories remain on disk so the user's authentication
+    /// state survives closing and reopening a regular tab. Anonymous contexts are
+    /// memory-only and are dropped when their tab is closed.
+    pub fn close_tab(&mut self, tab_id: &str) -> Result<(), Box<dyn Error>> {
+        let profile = self.workspace.profile_for_tab(tab_id)?;
+        self.workspace.close_tab(tab_id)?;
+
+        let mut profile_is_still_used = false;
+        for group in self.workspace.groups() {
+            for tab in &group.tabs {
+                let remaining_profile = self.workspace.profile_for_tab(&tab.identity.id)?;
+                if remaining_profile.partition_name == profile.partition_name {
+                    profile_is_still_used = true;
+                    break;
+                }
+            }
+            if profile_is_still_used {
+                break;
+            }
+        }
+
+        if !profile_is_still_used {
+            self.contexts.remove(&profile.partition_name);
+        }
+
+        Ok(())
+    }
+
+    /// The currently selected tab, if any.
+    pub fn active_tab_id(&self) -> Option<&str> {
+        self.workspace.active_tab_id()
+    }
+
     /// Return the engine-independent navigation policy for a browser tab.
     pub fn navigation_policy(&self, tab_id: &str) -> Result<GroupNavigationPolicy, WorkspaceError> {
         self.workspace.navigation_policy(tab_id)
