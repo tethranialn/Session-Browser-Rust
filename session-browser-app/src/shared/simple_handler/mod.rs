@@ -37,7 +37,6 @@ pub struct SimpleHandler {
     browser_list: Vec<Browser>,
     is_closing: bool,
     weak_self: Weak<Mutex<Self>>,
-    navigation_policy: GroupNavigationPolicy,
 }
 
 impl SimpleHandler {
@@ -47,7 +46,7 @@ impl SimpleHandler {
             .and_then(|weak| weak.upgrade())
     }
 
-    pub fn new(is_alloy_style: bool, navigation_policy: GroupNavigationPolicy) -> Arc<Mutex<Self>> {
+    pub fn new(is_alloy_style: bool) -> Arc<Mutex<Self>> {
         Arc::new_cyclic(|weak| {
             if let Err(instance) = SIMPLE_HANDLER_INSTANCE.set(weak.clone()) {
                 assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
@@ -58,7 +57,6 @@ impl SimpleHandler {
                 browser_list: Vec::new(),
                 is_closing: false,
                 weak_self: weak.clone(),
-                navigation_policy,
             })
         })
     }
@@ -279,17 +277,14 @@ wrap_request_handler! {
 wrap_client! {
     pub struct SimpleHandlerClient {
         inner: Arc<Mutex<SimpleHandler>>,
+        navigation_policy: GroupNavigationPolicy,
     }
 
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> {
-            let navigation_policy = self
-                .inner
-                .lock()
-                .expect("Failed to lock inner")
-                .navigation_policy
-                .clone();
-            Some(SimpleHandlerRequestHandler::new(navigation_policy))
+            Some(SimpleHandlerRequestHandler::new(
+                self.navigation_policy.clone(),
+            ))
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
