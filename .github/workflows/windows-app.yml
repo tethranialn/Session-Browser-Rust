@@ -57,6 +57,20 @@ jobs:
           "CEF_PATH=$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PATH=$env:PATH;$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Generate the Rust edition icon resources
+        shell: pwsh
+        run: |
+          $source = "session-browser-app/resources/session_browser_r.svg"
+          $target = "session-browser-app/resources/session_browser_r.ico"
+          $magick = Get-Command magick -ErrorAction SilentlyContinue
+          if ($null -eq $magick) {
+            throw "ImageMagick is required to generate the Windows icon resources."
+          }
+          & $magick.Source $source -background none -define "icon:auto-resize=256,128,64,48,32,16" $target
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $target)) {
+            throw "Failed to generate the Windows icon resource: $target"
+          }
+
       - name: Format check
         run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all -- --check
 
@@ -143,6 +157,40 @@ jobs:
 
           Write-Host "Prepared CEF application bundle in $bundle"
           Get-ChildItem -Path $bundle -File | Select-Object Name, Length
+
+      - name: Set launcher icon and Windows product identity
+        shell: pwsh
+        run: |
+          $exe = "dist/Session-Browser/session_browser.exe"
+          $icon = "session-browser-app/resources/session_browser_r.ico"
+          $rcedit = Join-Path $env:RUNNER_TEMP "rcedit-x64.exe"
+          $rceditUrl = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
+
+          if (-not (Test-Path $exe) -or -not (Test-Path $icon)) {
+            throw "The launcher executable or Rust edition icon is missing."
+          }
+
+          Invoke-WebRequest -Uri $rceditUrl -OutFile $rcedit
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $rcedit)) {
+            throw "Failed to download the pinned rcedit v2.0.0 utility."
+          }
+
+          $productName = "{session::browser} [R]"
+          $version = $env:SESSION_BROWSER_BUILD_VERSION
+          $rceditArgs = @(
+            "--set-icon", $icon,
+            "--set-version-string", "ProductName", $productName,
+            "--set-version-string", "FileDescription", $productName,
+            "--set-version-string", "InternalName", "Session Browser R",
+            "--set-version-string", "OriginalFilename", "session_browser.exe",
+            "--set-version-string", "CompanyName", "tethranialn",
+            "--set-file-version", $version,
+            "--set-product-version", $version
+          )
+          & $rcedit $exe @rceditArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to apply the Rust edition icon and product metadata to the launcher."
+          }
 
       - name: Compile Windows installer
         shell: pwsh
