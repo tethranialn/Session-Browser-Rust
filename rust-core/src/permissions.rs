@@ -74,7 +74,7 @@ impl PermissionStore {
 
 pub fn canonical_origin(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "http" | "https) || !url.username().is_empty()
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty()
         || url.password().is_some() || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
         return None;
     }
