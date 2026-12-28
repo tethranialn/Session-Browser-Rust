@@ -52,13 +52,36 @@ impl SessionHandler {
         &mut self,
         browser: Option<&mut Browser>,
         title: Option<&CefString>,
+        tab_id: &str,
     ) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         let title = title.map(CefString::to_string).unwrap_or_default();
+        let mut browser = browser.cloned();
+
+        // Persist only ordinary web URLs. The bundled data: start page and
+        // engine error pages update the title without replacing the last URL.
+        let current_url = browser
+            .as_ref()
+            .and_then(|browser| browser.main_frame())
+            .map(|frame| CefString::from(&frame.url()).to_string());
+        if let Ok(mut session_context) = self.session_context.lock() {
+            if let Some(session_context) = session_context.as_mut() {
+                let update = current_url
+                    .as_deref()
+                    .and_then(|url| session_browser_core::core::security::parse_web_url(url).ok())
+                    .map(|url| {
+                        session_context.update_tab_navigation(tab_id, Some(url.to_string()), title.clone())
+                    })
+                    .unwrap_or_else(|| session_context.update_tab_title(tab_id, title.clone()));
+                if let Err(error) = update {
+                    eprintln!("Failed to persist {session::browser} [R] tab metadata: {error}");
+                }
+            }
+        }
+
         let branded_title = branding::window_title(&title);
         let branded_title = CefString::from(branded_title.as_str());
-        let mut browser = browser.cloned();
 
         if let Some(browser_view) = browser_view_get_for_browser(browser.as_mut()) {
             if let Some(window) = browser_view.window() {
