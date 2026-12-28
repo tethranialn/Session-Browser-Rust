@@ -1,6 +1,6 @@
 use cef::*;
 use session_browser_core::navigation::{
-    validate_navigation, GroupNavigationPolicy, ParsedNavigationTarget,
+    GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
 };
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -47,10 +47,7 @@ impl SimpleHandler {
             .and_then(|weak| weak.upgrade())
     }
 
-    pub fn new(
-        is_alloy_style: bool,
-        navigation_policy: GroupNavigationPolicy,
-    ) -> Arc<Mutex<Self>> {
+    pub fn new(is_alloy_style: bool, navigation_policy: GroupNavigationPolicy) -> Arc<Mutex<Self>> {
         Arc::new_cyclic(|weak| {
             if let Err(instance) = SIMPLE_HANDLER_INSTANCE.set(weak.clone()) {
                 assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
