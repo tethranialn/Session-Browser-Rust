@@ -6,9 +6,9 @@ This audit is based on the existing Electron implementation on `main` at commit
 `757f9c67e27c84e3af822b228864f194f0ed4c33` (application version `0.42.2`).
 It describes observed behavior, not an assumption that Electron APIs have direct CEF equivalents.
 
-The migration branch is `rust-cef`. The current Electron application under
-`session-browser/` remains the reference implementation and is not modified by
-this initial Rust-core milestone.
+The Rust implementation now lives in the separate `Session-Browser-Rust`
+repository. The original Electron application in `tethranialn/Browser` remains
+the reference implementation and is not modified by Rust development.
 
 ## Existing application boundaries
 
@@ -97,10 +97,13 @@ The existing `CI` workflow installs Node 24 and runs `xvfb-run -a npm run smoke`
 inside `session-browser/`. These tests must continue to pass unchanged while the
 Rust implementation is developed in parallel.
 
-The Rust core has its own branch-scoped CI workflow. Its tests cover profile
-identity and engine-independent navigation policy without requiring a Chromium
-runtime. The navigation module consumes canonical URL components from the
-engine adapter; it is not itself a URL parser and is not wired to CEF yet.
+The Rust core has its own CI workflow. Its tests cover profile identity,
+workspace lifecycle and engine-independent navigation policy without requiring
+a Chromium runtime. The Windows CEF adapter now parses top-level URLs with CEF's
+URL parser and calls the policy from `RequestHandler::on_before_browse`. It
+allows the exact bundled start page and validates other top-level navigations
+against the tab's group policy. This adapter code still needs a successful
+Windows build and runtime smoke test.
 
 ## Browser runtime choice and security gate
 
@@ -155,7 +158,10 @@ embedding, request-context lifecycle, sandbox, GPU, downloads, callbacks, and
 redistribution requirements. The binding project provides CEF export/bundling
 helpers, but their output must be verified for this application's layout.
 
-The first CEF proof of concept must be disposable and must not touch user profiles.
+The CEF proof of concept stores its test profile data under the Rust application's
+own `Session Browser/Rust/Profiles` directory and never reuses or modifies the
+Electron profile directory. Do not sign real accounts into the prototype until
+the Windows installer and profile-isolation smoke tests pass.
 
 ## Implementation sequence and gates
 
@@ -202,8 +208,8 @@ The first CEF proof of concept must be disposable and must not touch user profil
 
 ## Guardrails
 
-- Never commit migration work to `main`.
-- Never change `.github/workflows/release.yml` as part of this migration.
+- Never commit Rust migration work to the original Electron repository's `main`.
+- Keep the original Electron `.github/workflows/release.yml` unchanged.
 - Do not bump the Electron app version or create a release for the Rust prototype.
 - Do not claim Windows/macOS behavior is tested until it has actually been run there.
 - Keep each migration step small, testable, and reversible.
