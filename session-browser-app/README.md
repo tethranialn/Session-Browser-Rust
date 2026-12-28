@@ -19,6 +19,7 @@ This is still a browser shell, not a feature-complete port of the Electron relea
 Build on Windows after exporting the matching CEF binaries and setting `CEF_PATH`. Generate the multi-resolution app icon first (ImageMagick is required):
 
 ```powershell
+Set-Location session-browser-app
 magick resources/session_browser_r.svg -background none -define "icon:auto-resize=256,128,64,48,32,16" resources/session_browser_r.ico
 cargo generate-lockfile
 cargo build --release --locked --lib
