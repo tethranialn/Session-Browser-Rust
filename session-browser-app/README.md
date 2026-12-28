@@ -6,7 +6,7 @@ The current milestone includes:
 - a native Windows process hosting Chromium through CEF;
 - a bundled, offline-capable start page with web search and quick links to major AI services;
 - a `--url=...` command-line override for opening a specific page;
-- native Windows title updates and window activation;
+- native Windows titles ending with `{session::browser} [R]`, plus a separate Rust-edition application icon;
 - an in-memory group/tab workspace implementing {session::browser} [R] profile identity rules;
 - CEF request contexts mapped to dedicated Rust profile directories, separate from Electron data;
 - a CEF navigation callback enforcing HTTP(S)-only URLs, rejecting URL credentials, and applying per-group domain policy;
@@ -16,9 +16,10 @@ The workspace and policy code is covered by Rust unit tests. The CEF integration
 
 This is still a browser shell, not a feature-complete port of the Electron release. Visible tab controls, an address bar, full group management, session restoration, permissions, downloads and the rest of the {session::browser} [R] UI are subsequent milestones.
 
-Build on Windows after generating `resources/session_browser_r.ico`, exporting the matching CEF binaries and setting `CEF_PATH`:
+Build on Windows after exporting the matching CEF binaries and setting `CEF_PATH`. Generate the multi-resolution app icon first (ImageMagick is required):
 
 ```powershell
+magick resources/session_browser_r.svg -background none -define "icon:auto-resize=256,128,64,48,32,16" resources/session_browser_r.ico
 cargo generate-lockfile
 cargo build --release --locked --lib
 ```
