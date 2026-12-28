@@ -75,7 +75,7 @@ impl SessionHandler {
                     })
                     .unwrap_or_else(|| session_context.update_tab_title(tab_id, title.clone()));
                 if let Err(error) = update {
-                    eprintln!("Failed to persist {session::browser} [R] tab metadata: {error}");
+                    eprintln!("Failed to persist {{session::browser}} [R] tab metadata: {error}");
                 }
             }
         }
