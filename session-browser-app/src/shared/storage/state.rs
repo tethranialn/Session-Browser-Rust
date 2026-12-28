@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn missing_state_creates_a_default_workspace_once() {
-        let (store, root) = test_store();
+        let (mut store, root) = test_store();
         let state = store.load_or_create_default().unwrap();
         assert_eq!(state.workspace.groups.len(), 1);
         assert_eq!(state.workspace.groups[0].tabs.len(), 1);
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn corrupt_state_is_reported_without_replacing_the_original_file() {
-        let (store, root) = test_store();
+        let (mut store, root) = test_store();
         fs::create_dir_all(&root).unwrap();
         fs::write(store.state_file(), b"{ truncated").unwrap();
         assert!(store.load_or_create_default().is_err());
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn valid_backup_is_loaded_after_primary_state_corruption() {
-        let (store, root) = test_store();
+        let (mut store, root) = test_store();
         let first = store.load_or_create_default().unwrap();
         store.save(&first).unwrap();
         let mut updated = first.clone();
