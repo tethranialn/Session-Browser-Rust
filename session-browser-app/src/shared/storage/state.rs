@@ -1,0 +1,155 @@
+//! Durable state-file access for the Rust browser profile.
+use session_browser_core::{
+    accounts::AccountStore,
+    core::{
+        persistence::{atomic_write_json, read_json_with_backup},
+        settings::BrowserSettings,
+        state::{APPLICATION_STATE_VERSION, PersistedApplicationState},
+    },
+    library::BrowserLibrary,
+    permissions::PermissionStore,
+    workspace::BrowserWorkspace,
+    GroupKind,
+};
+use std::{
+    error::Error,
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug)]
+pub struct ApplicationStateStore {
+    state_file: PathBuf,
+}
+
+impl ApplicationStateStore {
+    pub fn new(state_file: impl Into<PathBuf>) -> Self {
+        Self {
+            state_file: state_file.into(),
+        }
+    }
+
+    pub fn state_file(&self) -> &Path {
+        &self.state_file
+    }
+
+    /// Load the newest valid state. A missing file creates a default workspace;
+    /// a corrupt file is an error and is deliberately never overwritten.
+    pub fn load_or_create_default(&self) -> Result<PersistedApplicationState, Box<dyn Error>> {
+        match read_json_with_backup::<PersistedApplicationState>(&self.state_file) {
+            Ok(mut state) => {
+                state
+                    .validate_and_normalize()
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("stored browser state failed validation: {error:?}")))?;
+                Ok(state)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let state = default_state()?;
+                self.save(&state)?;
+                Ok(state)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn save(&self, state: &PersistedApplicationState) -> io::Result<()> {
+        atomic_write_json(&self.state_file, state)
+    }
+}
+
+fn default_state() -> Result<PersistedApplicationState, Box<dyn Error>> {
+    let mut workspace = BrowserWorkspace::default();
+    workspace.create_group("group_main", GroupKind::NormalBrowser, None)?;
+    workspace.create_tab("group_main", "tab_main", false)?;
+
+    Ok(PersistedApplicationState {
+        schema_version: APPLICATION_STATE_VERSION,
+        workspace: workspace.snapshot_for_persistence(),
+        settings: BrowserSettings::default(),
+        permissions: PermissionStore::default(),
+        accounts: AccountStore::default(),
+        library: BrowserLibrary::default(),
+    })
+}
+
+/// Per-user data root, deliberately distinct from the Electron application's data.
+pub fn application_data_dir() -> io::Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
+
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?
+        .join("Library")
+        .join("Application Support");
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".local").join("share"))
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "neither XDG_DATA_HOME nor HOME is set",
+            )
+        })?;
+
+    Ok(base.join("Session Browser").join("Rust"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    fn test_store() -> (ApplicationStateStore, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "session-browser-state-store-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        (ApplicationStateStore::new(root.join("state.json")), root)
+    }
+
+    #[test]
+    fn missing_state_creates_a_default_workspace_once() {
+        let (store, root) = test_store();
+        let state = store.load_or_create_default().unwrap();
+        assert_eq!(state.workspace.groups.len(), 1);
+        assert_eq!(state.workspace.groups[0].tabs.len(), 1);
+        assert!(store.state_file().exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn corrupt_state_is_reported_without_replacing_the_original_file() {
+        let (store, root) = test_store();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(store.state_file(), b"{ truncated").unwrap();
+        assert!(store.load_or_create_default().is_err());
+        assert_eq!(fs::read(store.state_file()).unwrap(), b"{ truncated");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn valid_backup_is_loaded_after_primary_state_corruption() {
+        let (store, root) = test_store();
+        let first = store.load_or_create_default().unwrap();
+        store.save(&first).unwrap();
+        let mut updated = first.clone();
+        updated.settings.language = "en".into();
+        store.save(&updated).unwrap();
+        fs::write(store.state_file(), b"{ broken").unwrap();
+        let restored = store.load_or_create_default().unwrap();
+        assert_eq!(restored.settings.language, "ru");
+        assert_eq!(restored.workspace.groups[0].id, "group_main");
+        let _ = fs::remove_dir_all(root);
+    }
+}

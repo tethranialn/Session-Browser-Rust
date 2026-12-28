@@ -1,113 +1,194 @@
-//! CEF request-context lifecycle backed by Session Browser workspace identities.
+//! CEF request-context lifecycle backed by durable Session Browser workspace state.
 
 use cef::*;
 use session_browser_core::{
     GroupKind,
+    accounts::AccountStore,
+    core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
+    library::BrowserLibrary,
     navigation::GroupNavigationPolicy,
+    permissions::PermissionStore,
     workspace::{BrowserWorkspace, WorkspaceError},
 };
 use std::{collections::HashMap, error::Error, io, path::PathBuf};
+
+use crate::shared::storage::{application_data_dir, ApplicationStateStore};
 
 pub struct SessionContext {
     workspace: BrowserWorkspace,
     profiles_root: PathBuf,
     contexts: HashMap<String, RequestContext>,
+    state_store: ApplicationStateStore,
+    persisted_state: PersistedApplicationState,
 }
 
 impl SessionContext {
-    /// Create the first normal-browser group and one dormant tab.
+    /// Load the saved workspace, or create a fresh default profile on first launch.
     ///
-    /// Profile data is stored separately from the existing Electron profile.
+    /// Corrupt primary and backup state is reported instead of being replaced with
+    /// an empty workspace, so a failed read cannot silently orphan user profiles.
     pub fn new() -> Result<Self, Box<dyn Error>> {
-        let profiles_root = profile_root()?;
+        let app_data = application_data_dir()?;
+        std::fs::create_dir_all(&app_data)?;
+        let profiles_root = app_data.join("Profiles");
         std::fs::create_dir_all(&profiles_root)?;
 
-        let mut workspace = BrowserWorkspace::default();
-        workspace.create_group("group_main", GroupKind::NormalBrowser, None)?;
-        workspace.create_tab("group_main", "tab_main", false)?;
+        let state_store = ApplicationStateStore::new(app_data.join("state.json"));
+        let mut persisted_state = state_store.load_or_create_default()?;
+        let mut workspace = BrowserWorkspace::restore_snapshot(persisted_state.workspace.clone())?;
+
+        // A valid but empty snapshot is recoverable: the app always needs one
+        // normal-browser group and one tab in order to create its first CEF view.
+        if workspace.groups().is_empty() {
+            workspace.create_group("group_main", GroupKind::NormalBrowser, None)?;
+        }
+        let has_tabs = workspace.groups().iter().any(|group| !group.tabs.is_empty());
+        if !has_tabs {
+            let group_id = workspace.groups()[0].id.clone();
+            workspace.create_tab(&group_id, "tab_main", false)?;
+        }
+
+        if let Some(first_tab) = workspace
+            .groups()
+            .iter()
+            .find_map(|group| group.tabs.first().map(|tab| tab.identity.id.clone()))
+        {
+            workspace.select_tab(&first_tab)?;
+        }
+
+        persisted_state.workspace = workspace.snapshot_for_persistence();
+        state_store.save(&persisted_state)?;
 
         Ok(Self {
             workspace,
             profiles_root,
             contexts: HashMap::new(),
+            state_store,
+            persisted_state,
         })
     }
 
-    /// Access the in-memory workspace so future tab and group commands can
-    /// update the same source of truth used for profile selection.
+    /// Access the in-memory workspace. Call `save` after a compound mutation.
     pub fn workspace_mut(&mut self) -> &mut BrowserWorkspace {
         &mut self.workspace
     }
 
-    /// Add a normal-browser or isolated group to the workspace.
     pub fn create_group(
         &mut self,
         group_id: impl Into<String>,
         kind: GroupKind,
         domain: Option<String>,
-    ) -> Result<(), WorkspaceError> {
-        self.workspace.create_group(group_id, kind, domain)
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.create_group(group_id, kind, domain)?;
+        self.save()
     }
 
-    /// Add a dormant tab. Its CEF request context will be created on activation.
+    pub fn close_group(&mut self, group_id: &str) -> Result<(), Box<dyn Error>> {
+        self.workspace.close_group(group_id)?;
+        self.save()
+    }
+
     pub fn create_tab(
         &mut self,
         group_id: &str,
         tab_id: impl Into<String>,
         anonymous: bool,
-    ) -> Result<(), WorkspaceError> {
-        self.workspace.create_tab(group_id, tab_id, anonymous)
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.create_tab(group_id, tab_id, anonymous)?;
+        self.save()
     }
 
-    /// Select a tab without creating its CEF view until the application activates it.
+    /// Select a tab. Active selection is deliberately not restored between launches.
     pub fn select_tab(&mut self, tab_id: &str) -> Result<(), WorkspaceError> {
         self.workspace.select_tab(tab_id)
     }
 
-    /// Close a tab and release its CEF context when no remaining tab uses it.
-    ///
-    /// Persistent profile directories remain on disk so the user's authentication
-    /// state survives closing and reopening a regular tab. Anonymous contexts are
-    /// memory-only and are dropped when their tab is closed.
+    pub fn update_tab_navigation(
+        &mut self,
+        tab_id: &str,
+        url: Option<String>,
+        title: impl Into<String>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.update_tab_navigation(tab_id, url, title)?;
+        self.save()
+    }
+
+    /// Close a tab and release our CEF context reference if no tab uses its partition.
+    /// Persistent profile directories remain; anonymous profiles never touch disk.
     pub fn close_tab(&mut self, tab_id: &str) -> Result<(), Box<dyn Error>> {
         let profile = self.workspace.profile_for_tab(tab_id)?;
         self.workspace.close_tab(tab_id)?;
 
-        let mut profile_is_still_used = false;
-        for group in self.workspace.groups() {
-            for tab in &group.tabs {
-                let remaining_profile = self.workspace.profile_for_tab(&tab.identity.id)?;
-                if remaining_profile.partition_name == profile.partition_name {
-                    profile_is_still_used = true;
-                    break;
-                }
-            }
-            if profile_is_still_used {
-                break;
-            }
-        }
-
-        if !profile_is_still_used {
+        let still_used = self.workspace.groups().iter().any(|group| {
+            group.tabs.iter().any(|tab| {
+                self.workspace
+                    .profile_for_tab(&tab.identity.id)
+                    .is_ok_and(|remaining| remaining.partition_name == profile.partition_name)
+            })
+        });
+        if !still_used {
             self.contexts.remove(&profile.partition_name);
         }
-
-        Ok(())
+        self.save()
     }
 
-    /// The currently selected tab, if any.
     pub fn active_tab_id(&self) -> Option<&str> {
         self.workspace.active_tab_id()
     }
 
-    /// Return the engine-independent navigation policy for a browser tab.
+    pub fn tab_url(&self, tab_id: &str) -> Option<&str> {
+        self.workspace.tab(tab_id)?.url.as_deref()
+    }
+
     pub fn navigation_policy(&self, tab_id: &str) -> Result<GroupNavigationPolicy, WorkspaceError> {
         self.workspace.navigation_policy(tab_id)
     }
 
-    /// Get or create the CEF request context assigned to a tab.
-    ///
-    /// Persistent profiles receive a dedicated directory. Anonymous profiles
-    /// use an empty cache path and never write their browsing data to disk.
+    /// Persist the complete validated state using atomic replacement + recovery copies.
+    pub fn save(&mut self) -> Result<(), Box<dyn Error>> {
+        self.persisted_state.schema_version = APPLICATION_STATE_VERSION;
+        self.persisted_state.workspace = self.workspace.snapshot_for_persistence();
+        self.persisted_state.validate_and_normalize().map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("refusing to save invalid browser state: {error:?}"))
+        })?;
+        self.state_store.save(&self.persisted_state)?;
+        Ok(())
+    }
+
+    pub fn settings(&self) -> &BrowserSettings {
+        &self.persisted_state.settings
+    }
+
+    pub fn settings_mut(&mut self) -> &mut BrowserSettings {
+        &mut self.persisted_state.settings
+    }
+
+    pub fn permissions(&self) -> &PermissionStore {
+        &self.persisted_state.permissions
+    }
+
+    pub fn permissions_mut(&mut self) -> &mut PermissionStore {
+        &mut self.persisted_state.permissions
+    }
+
+    pub fn accounts(&self) -> &AccountStore {
+        &self.persisted_state.accounts
+    }
+
+    pub fn accounts_mut(&mut self) -> &mut AccountStore {
+        &mut self.persisted_state.accounts
+    }
+
+    pub fn library(&self) -> &BrowserLibrary {
+        &self.persisted_state.library
+    }
+
+    pub fn library_mut(&mut self) -> &mut BrowserLibrary {
+        &mut self.persisted_state.library
+    }
+
+    /// Get or create a CEF request context assigned to the tab's profile.
+    /// Persistent profiles have dedicated cache directories; anonymous tabs have none.
     pub fn context_for_tab(&mut self, tab_id: &str) -> Result<&mut RequestContext, Box<dyn Error>> {
         let profile = self.workspace.profile_for_tab(tab_id)?;
         if !self.contexts.contains_key(&profile.partition_name) {
@@ -126,43 +207,11 @@ impl SessionContext {
             };
             let context = request_context_create_context(Some(&settings), None)
                 .ok_or_else(|| io::Error::other("CEF failed to create a request context"))?;
-            self.contexts
-                .insert(profile.partition_name.clone(), context);
+            self.contexts.insert(profile.partition_name.clone(), context);
         }
 
         self.contexts
             .get_mut(&profile.partition_name)
             .ok_or_else(|| io::Error::other("CEF request context was not retained").into())
     }
-}
-
-fn profile_root() -> Result<PathBuf, Box<dyn Error>> {
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set"))?;
-
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?
-        .join("Library")
-        .join("Application Support");
-
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .map(|home| home.join(".local").join("share"))
-        })
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "neither XDG_DATA_HOME nor HOME is set",
-            )
-        })?;
-
-    Ok(base.join("Session Browser").join("Rust").join("Profiles"))
 }

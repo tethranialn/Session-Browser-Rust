@@ -5,6 +5,7 @@ pub mod application;
 pub mod engine;
 pub mod features;
 pub mod sessions;
+pub mod storage;
 pub mod ui;
 
 #[cfg(target_os = "macos")]
