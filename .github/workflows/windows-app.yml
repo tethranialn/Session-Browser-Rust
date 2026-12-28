@@ -1,0 +1,173 @@
+name: Windows application build
+
+run-name: Windows app build for ${{ github.sha }}
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "session-browser-app/**"
+      - "packaging/**"
+      - ".github/workflows/windows-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-app-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, bundle and install-test Session Browser
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: true
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache CEF binaries
+        id: cache-cef
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ env.USERPROFILE }}/.local/share/cef
+          key: cef-windows-x86_64-158.1.1
+
+      - name: Install CEF runtime
+        if: steps.cache-cef.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          cargo install export-cef-dir --version "158.1.1+158.0.7" --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cefPath = Join-Path $env:USERPROFILE ".local/share/cef"
+          export-cef-dir --force $cefPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set CEF environment
+        shell: pwsh
+        run: |
+          $cefPath = Join-Path $env:USERPROFILE ".local/share/cef"
+          "CEF_PATH=$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PATH=$env:PATH;$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install CEF bundler
+        run: cargo install cef --version "158.1.1+158.0.7" --locked --features build-util --bin bundle-cef-app
+
+      - name: Format check
+        run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all -- --check
+
+      - name: Generate application lockfile
+        working-directory: session-browser-app
+        run: cargo generate-lockfile
+
+      - name: Commit generated lockfile when needed
+        shell: pwsh
+        run: |
+          git add session-browser-app/Cargo.lock
+          if (git diff --cached --quiet) {
+            "RELEASE_COMMIT_SHA=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_ENV -Append
+            exit 0
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build: persist application Cargo lockfile [skip ci]"
+          git push origin HEAD:main
+          "RELEASE_COMMIT_SHA=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set build version
+        shell: pwsh
+        run: |
+          $version = "0.1.0-alpha.$env:GITHUB_RUN_NUMBER"
+          "SESSION_BROWSER_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build browser library
+        working-directory: session-browser-app
+        run: cargo build --release --locked --lib
+
+      - name: Bundle Chromium runtime
+        working-directory: session-browser-app
+        run: bundle-cef-app session_browser --release --output ../dist/Session-Browser
+
+      - name: Compile Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path "dist/installer" | Out-Null
+          $version = "0.1.0-alpha.$env:GITHUB_RUN_NUMBER"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $command = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($null -eq $command) { throw "Inno Setup compiler (ISCC.exe) not found." }
+            $iscc = $command.Source
+          }
+          & $iscc "/DAppVersion=$version" "packaging/SessionBrowser.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify installer and create checksum
+        shell: pwsh
+        run: |
+          $installer = "dist/installer/Session-Browser-Rust-setup.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer output was not created: $installer"
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          Set-Content -Path "$installer.sha256" -Value "$hash  Session-Browser-Rust-setup.exe" -Encoding ascii
+
+      - name: Smoke-test browser executable
+        shell: pwsh
+        run: |
+          $app = "dist/Session-Browser/session_browser.exe"
+          if (-not (Test-Path $app)) {
+            throw "Bundled browser executable was not found: $app"
+          }
+          $process = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 8
+          $process.Refresh()
+          if ($process.HasExited) {
+            throw "Session Browser exited during startup smoke test (exit code $($process.ExitCode))."
+          }
+          Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Publish Windows prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "0.1.0-alpha.$env:GITHUB_RUN_NUMBER"
+          $tag = "v$version"
+          $shortSha = $env:RELEASE_COMMIT_SHA.Substring(0, 7)
+          $title = "Session Browser Rust $version ($shortSha)"
+          $notes = @"
+          Automated Windows x64 development installer.
+
+          - Version: $version
+          - Commit: $env:RELEASE_COMMIT_SHA
+          - Target: x86_64-pc-windows-msvc
+          - Includes: Session Browser app and Chromium Embedded Framework runtime
+
+          This is a prerelease for testing, not a stable version.
+          "@
+
+          $assets = @(
+            "dist/installer/Session-Browser-Rust-setup.exe",
+            "dist/installer/Session-Browser-Rust-setup.exe.sha256"
+          )
+
+          $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $assets --clobber --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title $title --notes $notes --prerelease --latest=false --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag $assets --target $env:RELEASE_COMMIT_SHA --title $title --notes $notes --prerelease --latest=false --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
