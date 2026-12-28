@@ -1,4 +1,5 @@
 use cef::*;
+use super::branding;
 use session_browser_core::navigation::{
     GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
 };
@@ -64,20 +65,30 @@ impl SimpleHandler {
     fn on_title_change(&mut self, browser: Option<&mut Browser>, title: Option<&CefString>) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
+        let title = title.map(CefString::to_string).unwrap_or_default();
+        let branded_title = branding::window_title(&title);
+        let branded_title = CefString::from(branded_title.as_str());
         let mut browser = browser.cloned();
+
         if let Some(browser_view) = browser_view_get_for_browser(browser.as_mut()) {
             if let Some(window) = browser_view.window() {
-                window.set_title(title);
+                window.set_title(Some(&branded_title));
             }
-        } else if self.is_alloy_style {
-            platform_title_change(browser.as_mut(), title);
+        } else {
+            // Apply the same suffix in native-window and Alloy modes on every
+            // supported desktop platform.
+            platform_title_change(browser.as_mut(), Some(&branded_title));
         }
     }
 
     fn on_after_created(&mut self, browser: Option<&mut Browser>) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
-        let browser = browser.cloned().expect("Browser is None");
+        let mut browser = browser.cloned().expect("Browser is None");
+
+        // Apply the product identity before the first page title notification.
+        let initial_title = CefString::from(branding::PRODUCT_TITLE);
+        platform_title_change(Some(&mut browser), Some(&initial_title));
 
         // Sanity-check the configured runtime style.
         assert_eq!(

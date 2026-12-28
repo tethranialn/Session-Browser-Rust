@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{resources, session_context::SessionContext, simple_handler::*};
+use super::{branding, resources, session_context::SessionContext, simple_handler::*};
 
 wrap_window_delegate! {
     struct SimpleWindowDelegate {
@@ -33,6 +33,9 @@ wrap_window_delegate! {
             };
             let mut view = View::from(browser_view);
             window.add_child_view(Some(&mut view));
+
+            let initial_title = CefString::from(branding::PRODUCT_TITLE);
+            window.set_title(Some(&initial_title));
 
             if self.initial_show_state != ShowState::HIDDEN {
                 window.show();

@@ -1,10 +1,10 @@
-# Session Browser — Rust + Chromium
+# {session::browser} [R] — Rust + Chromium
 
-Новая самостоятельная версия Session Browser на Rust и Chromium Embedded Framework (CEF). Electron-версия остаётся в отдельном репозитории: [tethranialn/Browser](https://github.com/tethranialn/Browser).
+Новая самостоятельная версия {session::browser} [R] на Rust и Chromium Embedded Framework (CEF). Electron-версия остаётся в отдельном репозитории: [tethranialn/Browser](https://github.com/tethranialn/Browser).
 
 ## Сайт и загрузка
 
-Страница проекта: [Session Browser](https://tethranialn.github.io/Session-Browser-Rust/).
+Страница проекта: [{session::browser} [R]](https://tethranialn.github.io/Session-Browser-Rust/).
 
 Сайт автоматически находит самый новый GitHub Release, в котором есть Windows-установщик `Session-Browser-Rust-setup.exe). Пока такой файл не опубликован, кнопка загрузки остаётся выключенной.
 
@@ -39,6 +39,7 @@
 Из корня репозитория:
 
 ```bash
+cargo generate-lockfile --manifest-path rust-core/Cargo.toml
 cargo fmt --manifest-path rust-core/Cargo.toml --all -- --check
 cargo clippy --manifest-path rust-core/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --manifest-path rust-core/Cargo.toml --locked

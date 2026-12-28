@@ -2,6 +2,7 @@
 
 use cef::*;
 
+pub mod branding;
 pub mod resources;
 pub mod session_context;
 pub mod simple_app;

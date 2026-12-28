@@ -43,7 +43,7 @@ fn wide_null(value: &str) -> Vec<u16> {
 fn client() -> Result<Client, reqwest::Error> {
     Client::builder()
         .user_agent(concat!(
-            "Session-Browser/",
+            "SessionBrowser-R/",
             env!("SESSION_BROWSER_BUILD_VERSION")
         ))
         .timeout(Duration::from_secs(8))
@@ -98,11 +98,11 @@ fn ask_to_install(update: &AvailableUpdate) -> bool {
         "стабильная версия"
     };
     let message = format!(
-        "Доступно обновление Session Browser: {} ({release_kind}).\n\nУстановить его сейчас?",
+        "Доступно обновление {session::browser} [R]: {} ({release_kind}).\n\nУстановить его сейчас?",
         update.name
     );
     let message = wide_null(&message);
-    let title = wide_null("Обновление Session Browser");
+    let title = wide_null("Обновление {session::browser} [R]");
 
     unsafe {
         MessageBoxW(
@@ -177,6 +177,6 @@ pub fn check_for_updates() {
 
     if let Err(error) = result {
         // Updates must never prevent the browser from starting.
-        eprintln!("Session Browser update check failed: {error}");
+        eprintln!("{session::browser} [R] update check failed: {error}");
     }
 }

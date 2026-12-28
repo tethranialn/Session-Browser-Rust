@@ -28,6 +28,9 @@ serde = { version = "1", features = ["derive"] }
 semver = "1"
 sha2 = "0.10"
 
+[build-dependencies]
+winres = "0.1"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

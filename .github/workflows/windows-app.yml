@@ -214,14 +214,14 @@ jobs:
           $version = "0.1.0-alpha.$env:GITHUB_RUN_NUMBER"
           $tag = "v$version"
           $shortSha = $env:RELEASE_COMMIT_SHA.Substring(0, 7)
-          $title = "Session Browser Rust $version ($shortSha)"
+          $title = "{session::browser} [R] $version ($shortSha)"
           $notes = @"
           Automated Windows x64 development installer.
 
           - Version: $version
           - Commit: $env:RELEASE_COMMIT_SHA
           - Target: x86_64-pc-windows-msvc
-          - Includes: Session Browser app and Chromium Embedded Framework runtime
+          - Includes: {session::browser} [R] app and Chromium Embedded Framework runtime
 
           This is a prerelease for testing, not a stable version.
           "@

@@ -1,4 +1,4 @@
-# Session Browser: architecture audit for the Rust + CEF port
+# {session::browser} [R]: architecture audit for the Rust + CEF port
 
 ## Scope and baseline
 
@@ -6,7 +6,7 @@ This audit is based on the existing Electron implementation on `main` at commit
 `757f9c67e27c84e3af822b228864f194f0ed4c33` (application version `0.42.2`).
 It describes observed behavior, not an assumption that Electron APIs have direct CEF equivalents.
 
-The Rust implementation now lives in the separate `Session-Browser-Rust`
+The Rust implementation is visibly branded as `{session::browser} [R]` and now lives in the separate `Session-Browser-Rust`
 repository. The original Electron application in `tethranialn/Browser` remains
 the reference implementation and is not modified by Rust development.
 

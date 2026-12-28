@@ -101,7 +101,7 @@ impl fmt::Display for WorkspaceError {
             Self::InvalidIsolatedDomain => formatter.write_str("isolated group domain is invalid"),
             Self::UnsupportedSnapshotVersion => {
                 formatter.write_str("workspace snapshot version is not supported")
-            },
+            }
         }
     }
 }
@@ -311,7 +311,9 @@ impl BrowserWorkspace {
         url: Option<String>,
         title: impl Into<String>,
     ) -> Result<(), WorkspaceError> {
-        let tab = self.find_tab_mut(tab_id).ok_or(WorkspaceError::TabNotFound)?;
+        let tab = self
+            .find_tab_mut(tab_id)
+            .ok_or(WorkspaceError::TabNotFound)?;
         tab.url = url;
         tab.title = title.into();
         Ok(())
@@ -381,12 +383,9 @@ impl BrowserWorkspace {
     }
 
     fn find_tab_mut(&mut self, tab_id: &str) -> Option<&mut WorkspaceTab> {
-        self.groups.iter_mut().find_map(|group| {
-            group
-                .tabs
-                .iter_mut()
-                .find(|tab| tab.identity.id == tab_id)
-        })
+        self.groups
+            .iter_mut()
+            .find_map(|group| group.tabs.iter_mut().find(|tab| tab.identity.id == tab_id))
     }
 
     fn find_tab(&self, tab_id: &str) -> Option<(&WorkspaceGroup, &WorkspaceTab)> {
@@ -581,11 +580,7 @@ mod tests {
             .create_tab("group_isolated", "tab_chat", false)
             .unwrap();
         workspace
-            .update_tab_navigation(
-                "tab_chat",
-                Some("https://chat.example/".to_owned()),
-                "Chat",
-            )
+            .update_tab_navigation("tab_chat", Some("https://chat.example/".to_owned()), "Chat")
             .unwrap();
 
         let snapshot = workspace.snapshot_for_persistence();
