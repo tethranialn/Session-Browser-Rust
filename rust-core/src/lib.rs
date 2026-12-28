@@ -7,6 +7,7 @@
 //! browser engine is integrated.
 
 pub mod navigation;
+pub mod workspace;
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -65,7 +66,7 @@ impl fmt::Display for IdentityError {
 
 impl Error for IdentityError {}
 
-fn has_valid_id_prefix(value: &str, prefix: &str) -> bool {
+pub(crate) fn has_valid_id_prefix(value: &str, prefix: &str) -> bool {
     value.strip_prefix(prefix).is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix
