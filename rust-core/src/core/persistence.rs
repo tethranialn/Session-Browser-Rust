@@ -49,7 +49,11 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
                 fs::remove_file(&backup)?;
             }
             fs::copy(path, &backup)?;
-            File::open(&backup)?.sync_all()?;
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&backup)?
+                .sync_all()?;
             if previous.exists() {
                 fs::remove_file(&previous)?;
             }
