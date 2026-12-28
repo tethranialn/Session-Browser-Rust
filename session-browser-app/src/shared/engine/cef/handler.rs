@@ -2,7 +2,7 @@ use super::{
     platform::{platform_show_window, platform_title_change},
     tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
 };
-use crate::shared::ui::branding;
+use crate::shared::{sessions::SessionContext, ui::branding};
 use cef::*;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -19,6 +19,7 @@ pub struct SessionHandler {
     browser_list: Vec<Browser>,
     is_closing: bool,
     weak_self: Weak<Mutex<Self>>,
+    session_context: Arc<Mutex<Option<SessionContext>>>,
 }
 
 impl SessionHandler {
@@ -28,7 +29,10 @@ impl SessionHandler {
             .and_then(|weak| weak.upgrade())
     }
 
-    pub fn new(is_alloy_style: bool) -> Arc<Mutex<Self>> {
+    pub fn new(
+        is_alloy_style: bool,
+        session_context: Arc<Mutex<Option<SessionContext>>>,
+    ) -> Arc<Mutex<Self>> {
         Arc::new_cyclic(|weak| {
             if let Err(instance) = SESSION_HANDLER_INSTANCE.set(weak.clone()) {
                 assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
@@ -39,6 +43,7 @@ impl SessionHandler {
                 browser_list: Vec::new(),
                 is_closing: false,
                 weak_self: weak.clone(),
+                session_context,
             })
         })
     }
@@ -119,6 +124,15 @@ impl SessionHandler {
         }
 
         if self.browser_list.is_empty() {
+            // Flush validated workspace/settings data before leaving the CEF loop.
+            if let Ok(mut session_context) = self.session_context.lock() {
+                if let Some(session_context) = session_context.as_mut() {
+                    if let Err(error) = session_context.save() {
+                        eprintln!("Failed to save {session::browser} [R] state: {error}");
+                    }
+                }
+            }
+
             // All browser windows have closed. Quit the application message loop.
             quit_message_loop();
         }
