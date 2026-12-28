@@ -43,15 +43,20 @@ jobs:
             exit $LASTEXITCODE
           }
           $metadata = $metadataJson | ConvertFrom-Json
-          $targetDir = Join-Path $metadata.target_directory "x86_64-pc-windows-msvc/release/deps"
-          Write-Host "Looking for the Rust library in $targetDir"
+          $targetDir = $metadata.target_directory
+          Write-Host "Searching Cargo target directory recursively: $targetDir"
 
-          $library = Get-ChildItem -Path $targetDir -Filter "libsession_browser_core-*.rlib" -File |
+          $library = Get-ChildItem -Path $targetDir -Filter "libsession_browser_core*.rlib" -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]release[\\/]' } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
 
           if ($null -eq $library) {
-            throw "Cargo did not produce the expected Windows .rlib in $targetDir"
+            Get-ChildItem -Path $targetDir -Recurse -File |
+              Where-Object { $_.Name -like "*session_browser_core*" } |
+              Select-Object -ExpandProperty FullName |
+              Write-Host
+            throw "Cargo did not produce the expected release .rlib under $targetDir"
           }
 
           $stage = "dist/session-browser-core-windows-x86_64"
