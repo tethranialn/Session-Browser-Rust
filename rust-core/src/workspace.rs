@@ -5,8 +5,9 @@
 //! request-context creation are deliberately handled by later adapters.
 
 use crate::{
-    has_valid_id_prefix, navigation::{
-        GroupNavigationPolicy, NavigationError, ParsedNavigationTarget, validate_navigation,
+    has_valid_id_prefix,
+    navigation::{
+        validate_navigation, GroupNavigationPolicy, NavigationError, ParsedNavigationTarget,
     },
     profile_for_tab, GroupKind, GroupRef, IdentityError, ProfileIdentity, TabRef,
 };
@@ -62,9 +63,7 @@ impl fmt::Display for WorkspaceError {
             Self::MissingIsolatedDomain => {
                 formatter.write_str("isolated groups require a configured domain")
             }
-            Self::InvalidIsolatedDomain => {
-                formatter.write_str("isolated group domain is invalid")
-            }
+            Self::InvalidIsolatedDomain => formatter.write_str("isolated group domain is invalid"),
         }
     }
 }
