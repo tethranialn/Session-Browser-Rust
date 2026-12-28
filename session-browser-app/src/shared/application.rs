@@ -259,6 +259,6 @@ impl SessionBrowserProcessHandler {
         let session_context = self.session_context.lock().ok()?;
         let navigation_policy = session_context.as_ref()?.navigation_policy(tab_id).ok()?;
         let handler = SessionHandler::instance()?;
-        Some(SessionBrowserClient::new(handler, navigation_policy))
+        Some(SessionBrowserClient::new(handler, navigation_policy, tab_id.to_owned()))
     }
 }
