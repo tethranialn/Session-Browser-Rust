@@ -1,0 +1,26 @@
+name: Remove obsolete Rust core prerelease
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/remove-obsolete-rust-release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  remove-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the Rust-core-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: rust-prerelease-3-197c1df
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$RELEASE_TAG" --yes --repo "$GITHUB_REPOSITORY"
+            echo "Deleted obsolete release $RELEASE_TAG (the git tag is retained)."
+          else
+            echo "Release $RELEASE_TAG is already absent."
+          fi
