@@ -103,6 +103,19 @@ wrap_browser_view_delegate! {
         fn browser_runtime_style(&self) -> RuntimeStyle {
             self.runtime_style
         }
+
+        fn chrome_toolbar_type(
+            &self,
+            _browser_view: Option<&mut BrowserView>,
+        ) -> ChromeToolbarType {
+            // CEF supplies its native navigation toolbar only for Chrome style.
+            // Alloy uses its own Views integration and must not request it.
+            if self.runtime_style == RuntimeStyle::ALLOY {
+                ChromeToolbarType::NONE
+            } else {
+                ChromeToolbarType::NORMAL
+            }
+        }
     }
 }
 
