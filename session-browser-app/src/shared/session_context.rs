@@ -2,7 +2,9 @@
 
 use cef::*;
 use session_browser_core::{
-    BrowserWorkspace, GroupKind, WorkspaceError, navigation::GroupNavigationPolicy,
+    GroupKind,
+    navigation::GroupNavigationPolicy,
+    workspace::{BrowserWorkspace, WorkspaceError},
 };
 use std::{collections::HashMap, error::Error, io, path::PathBuf};
 
