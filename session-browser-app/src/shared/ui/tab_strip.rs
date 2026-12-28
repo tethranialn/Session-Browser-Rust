@@ -53,10 +53,11 @@ impl TabStripModel {
         &self,
         workspace: &mut BrowserWorkspace,
     ) -> Result<(), session_browser_core::workspace::WorkspaceError> {
-        let id = workspace.active_tab_id().ok_or(
-            session_browser_core::workspace::WorkspaceError::TabNotFound
-        )?;
-        workspace.close_tab(id)?;
+        let id = workspace
+            .active_tab_id()
+            .map(str::to_owned)
+            .ok_or(session_browser_core::workspace::WorkspaceError::TabNotFound)?;
+        workspace.close_tab(&id)?;
         Ok(())
     }
 }
@@ -64,7 +65,6 @@ impl TabStripModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use session_browser_core::GroupKind;
 
     #[test]
     fn strip_model_preserves_group_identity_private_badges_and_selection() {
