@@ -11,6 +11,7 @@ use crate::{
     },
     profile_for_tab, GroupKind, GroupRef, IdentityError, ProfileIdentity, TabRef,
 };
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// One user-visible browser tab in the current workspace.
@@ -31,6 +32,39 @@ pub struct WorkspaceGroup {
     pub tabs: Vec<WorkspaceTab>,
 }
 
+/// Current persisted workspace format. Bump this when its JSON contract changes.
+pub const WORKSPACE_SNAPSHOT_VERSION: u32 = 1;
+
+/// Versioned, JSON-compatible workspace state.
+///
+/// Active selection and anonymous tabs are intentionally absent. Restored tabs
+/// are always regular tabs and remain dormant until an explicit user action.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceSnapshot {
+    pub schema_version: u32,
+    pub groups: Vec<WorkspaceGroupSnapshot>,
+}
+
+/// Persistable group information, with no transient CEF objects or profile paths.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceGroupSnapshot {
+    pub id: String,
+    pub kind: GroupKind,
+    pub domain: Option<String>,
+    pub tabs: Vec<WorkspaceTabSnapshot>,
+}
+
+/// Persistable tab metadata. Anonymous tabs cannot be represented by this type.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceTabSnapshot {
+    pub id: String,
+    pub url: Option<String>,
+    pub title: String,
+}
+
 /// Current in-memory workspace. It does not write state to disk.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BrowserWorkspace {
@@ -49,6 +83,7 @@ pub enum WorkspaceError {
     GroupNotEmpty,
     MissingIsolatedDomain,
     InvalidIsolatedDomain,
+    UnsupportedSnapshotVersion,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -64,6 +99,9 @@ impl fmt::Display for WorkspaceError {
                 formatter.write_str("isolated groups require a configured domain")
             }
             Self::InvalidIsolatedDomain => formatter.write_str("isolated group domain is invalid"),
+            Self::UnsupportedSnapshotVersion => {
+                formatter.write_str("workspace snapshot version is not supported")
+            },
         }
     }
 }
@@ -263,6 +301,75 @@ impl BrowserWorkspace {
         })
     }
 
+    /// Update the address and title known for a tab.
+    ///
+    /// The URL is metadata only; the engine adapter must still pass it through
+    /// the normal navigation policy before loading it.
+    pub fn update_tab_navigation(
+        &mut self,
+        tab_id: &str,
+        url: Option<String>,
+        title: impl Into<String>,
+    ) -> Result<(), WorkspaceError> {
+        let (_, tab) = self.find_tab_mut(tab_id).ok_or(WorkspaceError::TabNotFound)?;
+        tab.url = url;
+        tab.title = title.into();
+        Ok(())
+    }
+
+    /// Build a persistable snapshot, excluding anonymous tabs and active selection.
+    pub fn snapshot_for_persistence(&self) -> WorkspaceSnapshot {
+        WorkspaceSnapshot {
+            schema_version: WORKSPACE_SNAPSHOT_VERSION,
+            groups: self
+                .groups
+                .iter()
+                .map(|group| WorkspaceGroupSnapshot {
+                    id: group.id.clone(),
+                    kind: group.kind,
+                    domain: group.domain.clone(),
+                    tabs: group
+                        .tabs
+                        .iter()
+                        .filter(|tab| !tab.identity.anonymous)
+                        .map(|tab| WorkspaceTabSnapshot {
+                            id: tab.identity.id.clone(),
+                            url: tab.url.clone(),
+                            title: tab.title.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Restore a versioned snapshot. Every restored tab is regular and dormant.
+    ///
+    /// Group IDs, tab IDs and isolated-group domains are validated by the same
+    /// constructors used for live workspace operations. No profile directories
+    /// or CEF contexts are created by this method.
+    pub fn restore_snapshot(snapshot: WorkspaceSnapshot) -> Result<Self, WorkspaceError> {
+        if snapshot.schema_version != WORKSPACE_SNAPSHOT_VERSION {
+            return Err(WorkspaceError::UnsupportedSnapshotVersion);
+        }
+
+        let mut workspace = Self::default();
+        for group in snapshot.groups {
+            let group_id = group.id;
+            workspace.create_group(group_id.clone(), group.kind, group.domain)?;
+
+            for tab in group.tabs {
+                let tab_id = tab.id;
+                workspace.create_tab(&group_id, tab_id.clone(), false)?;
+                workspace.update_tab_navigation(&tab_id, tab.url, tab.title)?;
+            }
+        }
+
+        // Startup deliberately does not activate a saved tab.
+        workspace.active_tab_id = None;
+        Ok(workspace)
+    }
+
     /// IDs that may be persisted. Anonymous tab IDs are excluded.
     pub fn persistable_tab_ids(&self) -> Vec<&str> {
         self.groups
@@ -271,6 +378,16 @@ impl BrowserWorkspace {
             .filter(|tab| !tab.identity.anonymous)
             .map(|tab| tab.identity.id.as_str())
             .collect()
+    }
+
+    fn find_tab_mut(&mut self, tab_id: &str) -> Option<(&mut WorkspaceGroup, &mut WorkspaceTab)> {
+        self.groups.iter_mut().find_map(|group| {
+            group
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.identity.id == tab_id)
+                .map(|tab| (group, tab))
+        })
     }
 
     fn find_tab(&self, tab_id: &str) -> Option<(&WorkspaceGroup, &WorkspaceTab)> {
@@ -425,6 +542,113 @@ mod tests {
 
         assert!(!workspace.profile_for_tab("tab_private").unwrap().persistent);
         assert_eq!(workspace.persistable_tab_ids(), vec!["tab_regular"]);
+    }
+
+    #[test]
+    fn snapshots_round_trip_regular_tabs_but_never_anonymous_tabs_or_active_selection() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace
+            .create_tab("group_main", "tab_regular", false)
+            .unwrap();
+        workspace
+            .create_tab("group_main", "tab_private", true)
+            .unwrap();
+        workspace
+            .update_tab_navigation(
+                "tab_regular",
+                Some("https://example.com/account".to_owned()),
+                "Example account",
+            )
+            .unwrap();
+        workspace
+            .update_tab_navigation(
+                "tab_private",
+                Some("https://private.example/secret".to_owned()),
+                "Private page",
+            )
+            .unwrap();
+
+        workspace
+            .create_group(
+                "group_isolated",
+                GroupKind::Isolated,
+                Some("chat.example".to_owned()),
+            )
+            .unwrap();
+        workspace
+            .create_tab("group_isolated", "tab_chat", false)
+            .unwrap();
+        workspace
+            .update_tab_navigation(
+                "tab_chat",
+                Some("https://chat.example/".to_owned()),
+                "Chat",
+            )
+            .unwrap();
+
+        let snapshot = workspace.snapshot_for_persistence();
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert!(!json.contains("tab_private"));
+        assert!(!json.contains("private.example"));
+        assert!(!json.contains("Private page"));
+        assert!(!json.contains("active_tab_id"));
+
+        let decoded: WorkspaceSnapshot = serde_json::from_str(&json).unwrap();
+        let restored = BrowserWorkspace::restore_snapshot(decoded).unwrap();
+
+        assert_eq!(restored.active_tab_id(), None);
+        assert!(restored.tab("tab_private").is_none());
+        assert_eq!(
+            restored.tab("tab_regular").unwrap().url.as_deref(),
+            Some("https://example.com/account")
+        );
+        assert_eq!(
+            restored.tab("tab_regular").unwrap().title,
+            "Example account"
+        );
+        assert_eq!(
+            restored.navigation_policy("tab_chat").unwrap().domain,
+            "chat.example"
+        );
+        assert_eq!(
+            restored.profile_for_tab("tab_chat").unwrap().partition_name,
+            "psb_tab_chat"
+        );
+    }
+
+    #[test]
+    fn snapshot_restore_rejects_unsupported_versions_and_invalid_group_data() {
+        let unsupported = WorkspaceSnapshot {
+            schema_version: WORKSPACE_SNAPSHOT_VERSION + 1,
+            groups: Vec::new(),
+        };
+        assert_eq!(
+            BrowserWorkspace::restore_snapshot(unsupported),
+            Err(WorkspaceError::UnsupportedSnapshotVersion)
+        );
+
+        let invalid_domain = WorkspaceSnapshot {
+            schema_version: WORKSPACE_SNAPSHOT_VERSION,
+            groups: vec![WorkspaceGroupSnapshot {
+                id: "group_locked".to_owned(),
+                kind: GroupKind::Isolated,
+                domain: Some("not a valid domain".to_owned()),
+                tabs: Vec::new(),
+            }],
+        };
+        assert_eq!(
+            BrowserWorkspace::restore_snapshot(invalid_domain),
+            Err(WorkspaceError::InvalidIsolatedDomain)
+        );
+    }
+
+    #[test]
+    fn snapshot_json_rejects_unknown_fields_instead_of_silently_accepting_them() {
+        let json = r#"{"schema_version":1,"groups":[],"active_tab_id":"tab_unexpected"}"#;
+        assert!(serde_json::from_str::<WorkspaceSnapshot>(json).is_err());
     }
 
     #[test]

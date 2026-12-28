@@ -9,12 +9,14 @@
 pub mod navigation;
 pub mod workspace;
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
 /// The two group modes currently supported by Session Browser.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GroupKind {
     /// Each regular tab receives a separate persistent browser profile.
     Isolated,
