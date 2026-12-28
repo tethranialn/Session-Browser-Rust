@@ -150,7 +150,8 @@ jobs:
             if ($null -eq $command) { throw "Inno Setup compiler (ISCC.exe) not found." }
             $iscc = $command.Source
           }
-          & $iscc "/DAppVersion=$version" "packaging/SessionBrowser.iss"
+          $installerOutput = Join-Path $env:GITHUB_WORKSPACE "dist/installer"
+          & $iscc "/DAppVersion=$version" "/O$installerOutput" "packaging/SessionBrowser.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify installer and create checksum
