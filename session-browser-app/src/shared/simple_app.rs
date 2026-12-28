@@ -1,5 +1,5 @@
 use cef::*;
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::{Arc, Mutex}};
 
 use super::{resources, session_context::SessionContext, simple_handler::*};
 
@@ -101,14 +101,14 @@ wrap_app! {
 
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(SimpleBrowserProcessHandler::new(RefCell::new(None)))
+            Some(SimpleBrowserProcessHandler::new(Arc::new(Mutex::new(None))))
         }
     }
 }
 
 wrap_browser_process_handler! {
     struct SimpleBrowserProcessHandler {
-        session_context: RefCell<Option<SessionContext>>,
+        session_context: Arc<Mutex<Option<SessionContext>>>,
     }
 
     impl BrowserProcessHandler {
@@ -129,7 +129,7 @@ wrap_browser_process_handler! {
             // context. Clone the CEF wrapper so the workspace borrow can end
             // before the per-tab client is created.
             let mut request_context = {
-                let mut session_context = self.session_context.borrow_mut();
+                let mut session_context = self.session_context.lock().expect("Failed to lock Session Browser workspace");
                 if session_context.is_none() {
                     *session_context = Some(
                         SessionContext::new()
@@ -180,7 +180,7 @@ wrap_browser_process_handler! {
                     Some(&url),
                     Some(&settings),
                     None,
-                    Some(request_context),
+                    Some(&mut request_context),
                     Some(&mut delegate),
                 );
 
@@ -226,15 +226,14 @@ wrap_browser_process_handler! {
             }
         }
 
-        fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
-            let navigation_policy = self
-                .session_context
-                .borrow()
-                .as_ref()?
-                .navigation_policy(tab_id)
-                .ok()?;
-            let handler = SimpleHandler::instance()?;
-            Some(SimpleHandlerClient::new(handler, navigation_policy))
-        }
+    }
+}
+
+impl SimpleBrowserProcessHandler {
+    fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
+        let session_context = self.session_context.lock().ok()?;
+        let navigation_policy = session_context.as_ref()?.navigation_policy(tab_id).ok()?;
+        let handler = SimpleHandler::instance()?;
+        Some(SimpleHandlerClient::new(handler, navigation_policy))
     }
 }
