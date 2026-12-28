@@ -157,10 +157,8 @@ wrap_browser_process_handler! {
             // before CEF commits a top-level navigation.
             {
                 let mut client = self.client.borrow_mut();
-                *client = Some(SimpleHandlerClient::new(SimpleHandler::new(
-                    use_alloy_style,
-                    navigation_policy,
-                )));
+                let handler = SimpleHandler::new(use_alloy_style);
+                *client = Some(SimpleHandlerClient::new(handler, navigation_policy));
             }
 
             // Specify CEF browser settings here.
