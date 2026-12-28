@@ -1,0 +1,10 @@
+[package]
+name = "session-browser-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Engine-independent domain rules for the Session Browser Rust migration"
+publish = false
+
+[lib]
+path = "src/lib.rs"
