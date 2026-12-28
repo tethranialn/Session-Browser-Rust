@@ -1,5 +1,8 @@
 //! Download metadata and safe filename/progress helpers.
-use super::{library::LibraryError, validation::{clean_text, validate_record_id, validate_web_url}};
+use super::{
+    library::LibraryError,
+    validation::{clean_text, validate_record_id, validate_web_url},
+};
 use serde::{Deserialize, Serialize};
 
 const MAX_DOWNLOADS: usize = 2_000;
@@ -62,23 +65,27 @@ impl DownloadStore {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn download_progress_is_bounded_and_file_names_cannot_escape() {
         let record = DownloadRecord {
-            id: "download1".into(), url: "https://example.com/file".into(),
-            file_name: "file.zip".into(), received_bytes: 150, total_bytes: Some(100),
+            id: "download1".into(),
+            url: "https://example.com/file".into(),
+            file_name: "file.zip".into(),
+            received_bytes: 150,
+            total_bytes: Some(100),
             status: DownloadStatus::Completed,
         };
         assert_eq!(record.progress(), Some(1.0));
         let mut store = DownloadStore::default();
         let mut unsafe_record = record.clone();
         unsafe_record.file_name = "../outside".into();
-        assert_eq!(store.upsert(unsafe_record), Err(LibraryError::InvalidRecord));
+        assert_eq!(
+            store.upsert(unsafe_record),
+            Err(LibraryError::InvalidRecord)
+        );
         store.upsert(record).unwrap();
         assert_eq!(store.as_slice().len(), 1);
     }

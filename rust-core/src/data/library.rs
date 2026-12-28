@@ -53,4 +53,3 @@ fn clean_text(value: &str, max: usize) -> String {
         .trim()
         .to_owned()
 }
-

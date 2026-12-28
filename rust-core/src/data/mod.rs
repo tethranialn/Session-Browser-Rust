@@ -9,8 +9,8 @@ mod validation;
 
 pub use accounts::{Account, AccountError, AccountStore, MAX_ACCOUNTS, MAX_ACCOUNT_TEXT};
 pub use backup::{
-    BackupError, BackupManifest, BackupPackage, ProfileFile,
-    BACKUP_SCHEMA_VERSION, MAX_BACKUP_BYTES, MAX_PROFILE_FILE_BYTES,
+    BackupError, BackupManifest, BackupPackage, ProfileFile, BACKUP_SCHEMA_VERSION,
+    MAX_BACKUP_BYTES, MAX_PROFILE_FILE_BYTES,
 };
 pub use bookmarks::{Bookmark, BookmarkStore};
 pub use downloads::{DownloadRecord, DownloadStatus, DownloadStore};

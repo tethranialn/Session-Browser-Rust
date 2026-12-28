@@ -34,8 +34,16 @@ pub struct ContextMenuItem {
     pub enabled: bool,
 }
 
-pub fn context_menu_for(target: &ContextTarget, can_go_back: bool, can_go_forward: bool) -> Vec<ContextMenuItem> {
-    let item = |label, action, enabled| ContextMenuItem { label, action, enabled };
+pub fn context_menu_for(
+    target: &ContextTarget,
+    can_go_back: bool,
+    can_go_forward: bool,
+) -> Vec<ContextMenuItem> {
+    let item = |label, action, enabled| ContextMenuItem {
+        label,
+        action,
+        enabled,
+    };
     match target {
         ContextTarget::Tab { .. } => vec![
             item("Новая вкладка", ContextAction::NewTab, true),
@@ -47,7 +55,11 @@ pub fn context_menu_for(target: &ContextTarget, can_go_back: bool, can_go_forwar
             item("Закрыть группу", ContextAction::CloseGroup, true),
         ],
         ContextTarget::Link { .. } => vec![
-            item("Открыть в новой вкладке", ContextAction::OpenLinkInNewTab, true),
+            item(
+                "Открыть в новой вкладке",
+                ContextAction::OpenLinkInNewTab,
+                true,
+            ),
             item("Добавить в закладки", ContextAction::BookmarkLink, true),
             item("Копировать ссылку", ContextAction::CopyLink, true),
         ],
@@ -71,7 +83,9 @@ mod tests {
     #[test]
     fn link_context_menu_exposes_only_link_actions() {
         let items = context_menu_for(
-            &ContextTarget::Link { url: "https://example.com".into() },
+            &ContextTarget::Link {
+                url: "https://example.com".into(),
+            },
             false,
             false,
         );
@@ -85,14 +99,28 @@ mod tests {
     #[test]
     fn unavailable_history_navigation_items_are_disabled() {
         let items = context_menu_for(&ContextTarget::Page, false, true);
-        assert!(!items.iter().find(|item| item.action == ContextAction::GoBack).unwrap().enabled);
-        assert!(items.iter().find(|item| item.action == ContextAction::GoForward).unwrap().enabled);
+        assert!(
+            !items
+                .iter()
+                .find(|item| item.action == ContextAction::GoBack)
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            items
+                .iter()
+                .find(|item| item.action == ContextAction::GoForward)
+                .unwrap()
+                .enabled
+        );
     }
 
     #[test]
     fn text_selection_menu_does_not_execute_script_or_page_commands() {
         let items = context_menu_for(
-            &ContextTarget::TextSelection { text: "<script>".into() },
+            &ContextTarget::TextSelection {
+                text: "<script>".into(),
+            },
             true,
             true,
         );

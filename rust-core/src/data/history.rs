@@ -1,5 +1,8 @@
 //! Recently visited page records and suggestions.
-use super::{library::LibraryError, validation::{clean_text, validate_web_url}};
+use super::{
+    library::LibraryError,
+    validation::{clean_text, validate_web_url},
+};
 use serde::{Deserialize, Serialize};
 
 const MAX_HISTORY: usize = 10_000;
@@ -55,8 +58,6 @@ impl HistoryStore {
         self.0.clear();
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {

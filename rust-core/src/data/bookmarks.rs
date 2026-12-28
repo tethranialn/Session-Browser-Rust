@@ -1,5 +1,8 @@
 //! Bookmark records, validation, and ordering.
-use super::{library::LibraryError, validation::{clean_text, validate_record_id, validate_web_url}};
+use super::{
+    library::LibraryError,
+    validation::{clean_text, validate_record_id, validate_web_url},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -72,8 +75,6 @@ impl BookmarkStore {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,13 +82,35 @@ mod tests {
     fn bookmarks_reject_unsafe_urls_and_reorder_without_loss() {
         let mut store = BookmarkStore::default();
         assert_eq!(
-            store.add(Bookmark { id: "one".into(), title: "One".into(), url: "javascript:alert(1)".into(), folder: None }),
+            store.add(Bookmark {
+                id: "one".into(),
+                title: "One".into(),
+                url: "javascript:alert(1)".into(),
+                folder: None
+            }),
             Err(LibraryError::InvalidUrl)
         );
-        store.add(Bookmark { id: "one".into(), title: "One".into(), url: "https://example.com".into(), folder: None }).unwrap();
-        store.add(Bookmark { id: "two".into(), title: "Two".into(), url: "https://example.org".into(), folder: None }).unwrap();
+        store
+            .add(Bookmark {
+                id: "one".into(),
+                title: "One".into(),
+                url: "https://example.com".into(),
+                folder: None,
+            })
+            .unwrap();
+        store
+            .add(Bookmark {
+                id: "two".into(),
+                title: "Two".into(),
+                url: "https://example.org".into(),
+                folder: None,
+            })
+            .unwrap();
         store.reorder(&["two".into(), "one".into()]).unwrap();
         assert_eq!(store.as_slice()[0].id, "two");
-        assert_eq!(store.reorder(&["two".into(), "two".into()]), Err(LibraryError::InvalidOrder));
+        assert_eq!(
+            store.reorder(&["two".into(), "two".into()]),
+            Err(LibraryError::InvalidOrder)
+        );
     }
 }

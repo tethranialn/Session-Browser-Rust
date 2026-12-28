@@ -101,8 +101,6 @@ pub fn persistent_permission_session_keys(
     Ok(keys)
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

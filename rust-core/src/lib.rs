@@ -15,9 +15,9 @@ pub mod sessions;
 pub mod tabs;
 pub mod workspace;
 
-pub use sessions::partitions::{
-    persistable_tab_ids, persistent_permission_session_keys, profile_for_tab,
-    IdentityError, ProfileIdentity,
-};
 pub(crate) use sessions::partitions::has_valid_id_prefix;
+pub use sessions::partitions::{
+    persistable_tab_ids, persistent_permission_session_keys, profile_for_tab, IdentityError,
+    ProfileIdentity,
+};
 pub use tabs::{GroupKind, GroupRef, TabRef};
