@@ -205,8 +205,9 @@ wrap_browser_process_handler! {
             };
             let url = CefString::from(url.as_str());
 
-            // Views is enabled by default (add `--use-native` to disable).
-            let use_views = command_line.has_switch(Some(&CefString::from("use-native"))) != 0;
+            // CEF Views is the default so the native BrowserView toolbar is
+            // available. Pass `--use-native` to use the platform host window.
+            let use_views = command_line.has_switch(Some(&CefString::from("use-native"))) == 0;
 
             // If using Views create the browser using the Views framework, otherwise
             // create the browser using the native platform framework.
