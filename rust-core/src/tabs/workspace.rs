@@ -6,7 +6,7 @@ use crate::{
     },
     profile_for_tab,
     tabs::{
-        groups::{GroupKind, GroupRef, WorkspaceGroup},
+        groups::{GroupKind, GroupRef, WorkspaceGroup, WorkspaceGroupSnapshot},
         snapshot::{WorkspaceSnapshot, WORKSPACE_SNAPSHOT_VERSION},
         tabs::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
     },
