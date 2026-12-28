@@ -4,7 +4,10 @@ use super::{
 };
 use crate::shared::{sessions::SessionContext, ui::branding};
 use cef::*;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::{
+    sync::{Arc, Mutex, OnceLock, Weak},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 fn get_data_uri(data: &[u8], mime_type: &str) -> String {
     let data = CefString::from(&base64_encode(Some(data)));
@@ -71,7 +74,17 @@ impl SessionHandler {
                     .as_deref()
                     .and_then(|url| session_browser_core::core::security::parse_web_url(url).ok())
                     .map(|url| {
-                        session_context.update_tab_navigation(tab_id, Some(url.to_string()), title.clone())
+                        let visited_at = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                            .min(i64::MAX as u64) as i64;
+                        session_context.record_tab_navigation(
+                            tab_id,
+                            url.to_string(),
+                            title.clone(),
+                            visited_at,
+                        )
                     })
                     .unwrap_or_else(|| session_context.update_tab_title(tab_id, title.clone()));
                 if let Err(error) = update {
