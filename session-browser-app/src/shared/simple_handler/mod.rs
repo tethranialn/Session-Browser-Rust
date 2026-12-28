@@ -1,5 +1,5 @@
-use cef::*;
 use super::branding;
+use cef::*;
 use session_browser_core::navigation::{
     GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
 };
