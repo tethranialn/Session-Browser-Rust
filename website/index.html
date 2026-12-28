@@ -247,7 +247,7 @@
         const releases = await response.json();
         function parseSemver(tag) {
           const match = tag.replace(/^v/, "").match(
-            /^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$/
+            /^(\d+)\\.(\d+)\\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
           );
           if (!match) return null;
           return {
@@ -279,8 +279,8 @@
             if (b === undefined) return 1;
             if (a === b) continue;
 
-            const aNumeric = /^\\d+$/.test(a);
-            const bNumeric = /^\\d+$/.test(b);
+            const aNumeric = /^\d+$/.test(a);
+            const bNumeric = /^\d+$/.test(b);
             if (aNumeric && bNumeric) return Number(a) - Number(b);
             if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
             return a < b ? -1 : 1;
