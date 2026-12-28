@@ -146,6 +146,7 @@ pub fn application_data_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use session_browser_core::core::persistence::read_json_with_backup;
+    use super::super::backup::BackupOptions;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     fn test_store() -> (ApplicationStateStore, PathBuf) {
@@ -197,6 +198,32 @@ mod tests {
             read_json_with_backup(store.state_file()).unwrap();
         assert_eq!(backup.settings.language, "ru");
         assert_eq!(primary.settings.language, "en");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_backup_validates_before_replacing_the_current_state_file() {
+        let (mut store, root) = test_store();
+        let original = store.load_or_create_default().unwrap();
+        let encrypted = store
+            .export_backup(&original, "a-long-backup-password", BackupOptions::default())
+            .unwrap();
+
+        let mut changed = original.clone();
+        changed.settings.language = "en".into();
+        store.save(&changed).unwrap();
+        let before_invalid_restore = fs::read(store.state_file()).unwrap();
+
+        assert!(store
+            .restore_backup(&encrypted, "incorrect-password")
+            .is_err());
+        assert_eq!(fs::read(store.state_file()).unwrap(), before_invalid_restore);
+
+        let restored = store
+            .restore_backup(&encrypted, "a-long-backup-password")
+            .unwrap();
+        assert_eq!(restored.settings.language, "ru");
+        assert_eq!(store.load_or_create_default().unwrap().settings.language, "ru");
         let _ = fs::remove_dir_all(root);
     }
 
