@@ -5,18 +5,10 @@ run-name: Windows app build for ${{ github.sha }}
 on:
   push:
     branches: ["main"]
-    paths:
-      - "session-browser-app/**"
-      - "packaging/**"
-      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
-
-concurrency:
-  group: windows-app-build
-  cancel-in-progress: true
 
 jobs:
   build:
