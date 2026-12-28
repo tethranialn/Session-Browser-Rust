@@ -10,6 +10,7 @@ wrap_client! {
     pub struct SessionBrowserClient {
         inner: Arc<Mutex<SessionHandler>>,
         navigation_policy: GroupNavigationPolicy,
+        tab_id: String,
     }
 
     impl Client {
@@ -20,7 +21,10 @@ wrap_client! {
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(SessionDisplayHandler::new(self.inner.clone()))
+            Some(SessionDisplayHandler::new(
+                self.inner.clone(),
+                self.tab_id.clone(),
+            ))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
