@@ -146,7 +146,6 @@ pub fn application_data_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use session_browser_core::core::persistence::read_json_with_backup;
-    use super::super::backup::BackupOptions;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     fn test_store() -> (ApplicationStateStore, PathBuf) {
