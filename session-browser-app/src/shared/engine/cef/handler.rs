@@ -167,7 +167,7 @@ impl SessionHandler {
                 .weak_self
                 .upgrade()
                 .expect("Weak reference to SessionHandler is None");
-            let mut task = ShowMainWindow::new(this);
+            let mut task = ShowBrowserWindowTask::new(this);
             post_task(thread_id, Some(&mut task));
             return;
         }
@@ -194,7 +194,7 @@ impl SessionHandler {
                 .weak_self
                 .upgrade()
                 .expect("Weak reference to SessionHandler is None");
-            let mut task = CloseAllBrowsers::new(this, force_close);
+            let mut task = CloseBrowserWindowsTask::new(this, force_close);
             post_task(thread_id, Some(&mut task));
             return;
         }
