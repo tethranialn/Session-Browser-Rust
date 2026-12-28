@@ -179,9 +179,14 @@ jobs:
             throw "The launcher executable or Rust edition icon is missing."
           }
 
-          Invoke-WebRequest -Uri $rceditUrl -OutFile $rcedit
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $rcedit)) {
-            throw "Failed to download the pinned rcedit v2.0.0 utility."
+          # Invoke-WebRequest is a PowerShell cmdlet, not a native process:
+          # $LASTEXITCODE is unrelated and can be null/stale here.
+          Invoke-WebRequest -Uri $rceditUrl -OutFile $rcedit -ErrorAction Stop
+          if (-not (Test-Path $rcedit)) {
+            throw "The pinned rcedit v2.0.0 utility was not downloaded."
+          }
+          if ((Get-Item $rcedit).Length -lt 100000) {
+            throw "The downloaded rcedit utility is unexpectedly small."
           }
 
           $productName = "{session::browser} [R]"
