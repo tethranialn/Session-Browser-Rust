@@ -113,6 +113,15 @@ impl SessionContext {
         self.save()
     }
 
+    pub fn update_tab_title(
+        &mut self,
+        tab_id: &str,
+        title: impl Into<String>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.update_tab_title(tab_id, title)?;
+        self.save()
+    }
+
     /// Close a tab and release our CEF context reference if no tab uses its partition.
     /// Persistent profile directories remain; anonymous profiles never touch disk.
     pub fn close_tab(&mut self, tab_id: &str) -> Result<(), Box<dyn Error>> {
