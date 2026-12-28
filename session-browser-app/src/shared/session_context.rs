@@ -2,7 +2,7 @@
 
 use cef::*;
 use session_browser_core::{
-    navigation::GroupNavigationPolicy, BrowserWorkspace, GroupKind, WorkspaceError,
+    BrowserWorkspace, GroupKind, WorkspaceError, navigation::GroupNavigationPolicy,
 };
 use std::{collections::HashMap, error::Error, io, path::PathBuf};
 
@@ -38,10 +38,7 @@ impl SessionContext {
     }
 
     /// Return the engine-independent navigation policy for a browser tab.
-    pub fn navigation_policy(
-        &self,
-        tab_id: &str,
-    ) -> Result<GroupNavigationPolicy, WorkspaceError> {
+    pub fn navigation_policy(&self, tab_id: &str) -> Result<GroupNavigationPolicy, WorkspaceError> {
         self.workspace.navigation_policy(tab_id)
     }
 
