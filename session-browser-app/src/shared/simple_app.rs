@@ -129,14 +129,6 @@ wrap_browser_process_handler! {
                 RuntimeStyle::DEFAULT
             };
 
-            {
-                // SimpleHandler implements browser-level callbacks.
-                let mut client = self.client.borrow_mut();
-                *client = Some(SimpleHandlerClient::new(SimpleHandler::new(
-                    use_alloy_style,
-                )));
-            }
-
             // Create the initial workspace and its profile-backed CEF request
             // context. The same context will be reused by tabs that share its
             // logical profile identity.
@@ -147,11 +139,29 @@ wrap_browser_process_handler! {
                         .expect("Failed to initialize the Session Browser workspace"),
                 );
             }
+
+            let session_context_ref = session_context
+                .as_ref()
+                .expect("Session Browser workspace is unavailable");
+            let navigation_policy = session_context_ref
+                .navigation_policy("tab_main")
+                .expect("Failed to resolve initial tab navigation policy");
+
             let request_context = session_context
                 .as_mut()
                 .expect("Session Browser workspace is unavailable")
                 .context_for_tab("tab_main")
                 .expect("Failed to create the initial CEF request context");
+
+            // The request handler enforces the owning group's navigation policy
+            // before CEF commits a top-level navigation.
+            {
+                let mut client = self.client.borrow_mut();
+                *client = Some(SimpleHandlerClient::new(SimpleHandler::new(
+                    use_alloy_style,
+                    navigation_policy,
+                )));
+            }
 
             // Specify CEF browser settings here.
             let settings = BrowserSettings::default();

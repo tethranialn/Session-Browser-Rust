@@ -1,7 +1,9 @@
 //! CEF request-context lifecycle backed by Session Browser workspace identities.
 
 use cef::*;
-use session_browser_core::{BrowserWorkspace, GroupKind, WorkspaceError};
+use session_browser_core::{
+    navigation::GroupNavigationPolicy, BrowserWorkspace, GroupKind, WorkspaceError,
+};
 use std::{collections::HashMap, error::Error, io, path::PathBuf};
 
 pub struct SessionContext {
@@ -33,6 +35,14 @@ impl SessionContext {
     /// update the same source of truth used for profile selection.
     pub fn workspace_mut(&mut self) -> &mut BrowserWorkspace {
         &mut self.workspace
+    }
+
+    /// Return the engine-independent navigation policy for a browser tab.
+    pub fn navigation_policy(
+        &self,
+        tab_id: &str,
+    ) -> Result<GroupNavigationPolicy, WorkspaceError> {
+        self.workspace.navigation_policy(tab_id)
     }
 
     /// Get or create the CEF request context assigned to a tab.

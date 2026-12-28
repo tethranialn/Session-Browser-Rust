@@ -1,4 +1,7 @@
 use cef::*;
+use session_browser_core::navigation::{
+    validate_navigation, GroupNavigationPolicy, ParsedNavigationTarget,
+};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 fn get_data_uri(data: &[u8], mime_type: &str) -> String {
@@ -34,6 +37,7 @@ pub struct SimpleHandler {
     browser_list: Vec<Browser>,
     is_closing: bool,
     weak_self: Weak<Mutex<Self>>,
+    navigation_policy: GroupNavigationPolicy,
 }
 
 impl SimpleHandler {
@@ -43,7 +47,10 @@ impl SimpleHandler {
             .and_then(|weak| weak.upgrade())
     }
 
-    pub fn new(is_alloy_style: bool) -> Arc<Mutex<Self>> {
+    pub fn new(
+        is_alloy_style: bool,
+        navigation_policy: GroupNavigationPolicy,
+    ) -> Arc<Mutex<Self>> {
         Arc::new_cyclic(|weak| {
             if let Err(instance) = SIMPLE_HANDLER_INSTANCE.set(weak.clone()) {
                 assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
@@ -54,6 +61,7 @@ impl SimpleHandler {
                 browser_list: Vec::new(),
                 is_closing: false,
                 weak_self: weak.clone(),
+                navigation_policy,
             })
         })
     }
@@ -218,12 +226,75 @@ impl SimpleHandler {
     }
 }
 
+wrap_request_handler! {
+    struct SimpleHandlerRequestHandler {
+        navigation_policy: GroupNavigationPolicy,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let Some(request) = request else {
+                return 1;
+            };
+
+            let url = CefString::from(&request.url()).to_string();
+
+            // Allow the one bundled application page. All external top-level
+            // navigation is validated against the owning tab's group policy.
+            if url == super::resources::start_page_url() {
+                return 0;
+            }
+
+            let url_string = CefString::from(url.as_str());
+            let mut parts = Urlparts::default();
+            if parse_url(Some(&url_string), Some(&mut parts)) == 0 {
+                return 1;
+            }
+
+            let scheme = parts.scheme.to_string();
+            let hostname = parts.host.to_string();
+            let username = parts.username.to_string();
+            let password = parts.password.to_string();
+            let target = ParsedNavigationTarget {
+                scheme: &scheme,
+                hostname: &hostname,
+                has_username: !username.is_empty(),
+                has_password: !password.is_empty(),
+                is_about_blank: url == "about:blank",
+            };
+
+            if validate_navigation(&self.navigation_policy, &target).is_err() {
+                1
+            } else {
+                0
+            }
+        }
+    }
+}
+
 wrap_client! {
     pub struct SimpleHandlerClient {
         inner: Arc<Mutex<SimpleHandler>>,
     }
 
     impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> {
+            let navigation_policy = self
+                .inner
+                .lock()
+                .expect("Failed to lock inner")
+                .navigation_policy
+                .clone();
+            Some(SimpleHandlerRequestHandler::new(navigation_policy))
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(SimpleHandlerDisplayHandler::new(self.inner.clone()))
         }
