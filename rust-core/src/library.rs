@@ -103,7 +103,7 @@ impl HistoryStore {
             });
         }
         self.0
-            .sort_by(|left, right| right.visited_at.cmp(&left.visited_at));
+            .sort_by_key(|entry| std::cmp::Reverse(entry.visited_at));
         self.0.truncate(MAX_HISTORY);
         Ok(())
     }
