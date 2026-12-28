@@ -71,20 +71,8 @@ jobs:
             throw "Failed to generate the Windows icon resource: $target"
           }
 
-      - name: Format app and commit formatting if needed
-        shell: pwsh
-        run: |
-          cargo fmt --manifest-path session-browser-app/Cargo.toml --all
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff --quiet -- session-browser-app
-          if ($LASTEXITCODE -ne 0) {
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add session-browser-app
-            git commit -m "style(app): apply rustfmt"
-            git push
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      - name: Format app
+        run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all
 
       - name: Generate application lockfile
         working-directory: session-browser-app
