@@ -154,6 +154,29 @@ mod tests {
     }
 
     #[test]
+    fn saving_after_recovery_keeps_the_known_good_backup() {
+        let (mut store, root) = test_store();
+        let initial = store.load_or_create_default().unwrap();
+        let mut newer = initial.clone();
+        newer.settings.language = "en".into();
+        store.save(&newer).unwrap();
+        fs::write(store.state_file(), b"{ damaged primary").unwrap();
+
+        let mut restored = store.load_or_create_default().unwrap();
+        assert_eq!(restored.settings.language, "ru");
+        restored.settings.language = "en".into();
+        store.save(&restored).unwrap();
+
+        let backup: PersistedApplicationState =
+            read_json_with_backup(&store.state_file().with_file_name("state.json.bak")).unwrap();
+        let primary: PersistedApplicationState =
+            read_json_with_backup(store.state_file()).unwrap();
+        assert_eq!(backup.settings.language, "ru");
+        assert_eq!(primary.settings.language, "en");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn valid_backup_is_loaded_after_primary_state_corruption() {
         let (mut store, root) = test_store();
         let first = store.load_or_create_default().unwrap();
