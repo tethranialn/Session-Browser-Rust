@@ -7,9 +7,14 @@ The current milestone includes:
 - a bundled, offline-capable start page with web search and quick links to major AI services;
 - a `--url=...` command-line override for opening a specific page;
 - native Windows title updates and window activation;
+- an in-memory group/tab workspace implementing Session Browser profile identity rules;
+- CEF request contexts mapped to dedicated Rust profile directories, separate from Electron data;
+- a CEF navigation callback enforcing HTTP(S)-only URLs, rejecting URL credentials, and applying per-group domain policy;
 - GitHub update checks that require both the Windows setup EXE and its SHA-256 checksum.
 
-This is still a browser shell, not a feature-complete port of the Electron release. Browser tabs, a native address bar, profile/session isolation, permissions, downloads and the rest of the Session Browser UI are subsequent milestones.
+The workspace and policy code is covered by Rust unit tests. The CEF integration has been added to the app but still needs a successful Windows build and runtime smoke test before it is considered verified.
+
+This is still a browser shell, not a feature-complete port of the Electron release. Visible tab controls, an address bar, full group management, session restoration, permissions, downloads and the rest of the Session Browser UI are subsequent milestones.
 
 Build on Windows after exporting the matching CEF binaries and setting `CEF_PATH`:
 
