@@ -8,7 +8,7 @@ use crate::{
     tabs::{
         groups::{GroupKind, GroupRef, WorkspaceGroup, WorkspaceGroupSnapshot},
         snapshot::{WorkspaceSnapshot, WORKSPACE_SNAPSHOT_VERSION},
-        tabs::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
+        tab::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
     },
     IdentityError, ProfileIdentity,
 };

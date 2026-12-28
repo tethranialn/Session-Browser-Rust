@@ -1,5 +1,5 @@
 //! Session group domain types and snapshots.
-use super::tabs::{TabRef, WorkspaceTab, WorkspaceTabSnapshot};
+use super::tab::{TabRef, WorkspaceTab, WorkspaceTabSnapshot};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
