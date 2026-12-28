@@ -2,7 +2,10 @@
 use session_browser_core::{
     accounts::AccountStore,
     core::{
-        persistence::{atomic_write_json, read_json_with_backup},
+        persistence::{
+            atomic_write_json, atomic_write_json_preserving_backup, read_json_with_backup_source,
+            JsonRecoverySource,
+        },
         settings::BrowserSettings,
         state::{APPLICATION_STATE_VERSION, PersistedApplicationState},
     },
@@ -20,12 +23,14 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct ApplicationStateStore {
     state_file: PathBuf,
+    recovered_from_backup: bool,
 }
 
 impl ApplicationStateStore {
     pub fn new(state_file: impl Into<PathBuf>) -> Self {
         Self {
             state_file: state_file.into(),
+            recovered_from_backup: false,
         }
     }
 
@@ -35,15 +40,17 @@ impl ApplicationStateStore {
 
     /// Load the newest valid state. A missing file creates a default workspace;
     /// a corrupt file is an error and is deliberately never overwritten.
-    pub fn load_or_create_default(&self) -> Result<PersistedApplicationState, Box<dyn Error>> {
-        match read_json_with_backup::<PersistedApplicationState>(&self.state_file) {
-            Ok(mut state) => {
+    pub fn load_or_create_default(&mut self) -> Result<PersistedApplicationState, Box<dyn Error>> {
+        match read_json_with_backup_source::<PersistedApplicationState>(&self.state_file) {
+            Ok((mut state, source)) => {
                 state
                     .validate_and_normalize()
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("stored browser state failed validation: {error:?}")))?;
+                self.recovered_from_backup = source != JsonRecoverySource::Primary;
                 Ok(state)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.recovered_from_backup = false;
                 let state = default_state()?;
                 self.save(&state)?;
                 Ok(state)
@@ -52,8 +59,16 @@ impl ApplicationStateStore {
         }
     }
 
-    pub fn save(&self, state: &PersistedApplicationState) -> io::Result<()> {
-        atomic_write_json(&self.state_file, state)
+    pub fn save(&mut self, state: &PersistedApplicationState) -> io::Result<()> {
+        let result = if self.recovered_from_backup {
+            atomic_write_json_preserving_backup(&self.state_file, state)
+        } else {
+            atomic_write_json(&self.state_file, state)
+        };
+        if result.is_ok() {
+            self.recovered_from_backup = false;
+        }
+        result
     }
 }
 
