@@ -33,7 +33,7 @@ impl SessionContext {
         let profiles_root = app_data.join("Profiles");
         std::fs::create_dir_all(&profiles_root)?;
 
-        let state_store = ApplicationStateStore::new(app_data.join("state.json"));
+        let mut state_store = ApplicationStateStore::new(app_data.join("state.json"));
         let mut persisted_state = state_store.load_or_create_default()?;
         let mut workspace = BrowserWorkspace::restore_snapshot(persisted_state.workspace.clone())?;
 
