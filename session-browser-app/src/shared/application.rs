@@ -4,10 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{branding, resources, session_context::SessionContext, simple_handler::*};
+use super::{engine::cef::{SessionBrowserClient, SessionHandler}, sessions::SessionContext, ui::{branding, resources}};
 
 wrap_window_delegate! {
-    struct SimpleWindowDelegate {
+    struct SessionWindowDelegate {
         browser_view: RefCell<Option<BrowserView>>,
         runtime_style: RuntimeStyle,
         initial_show_state: ShowState,
@@ -70,7 +70,7 @@ wrap_window_delegate! {
 }
 
 wrap_browser_view_delegate! {
-    struct SimpleBrowserViewDelegate {
+    struct SessionBrowserViewDelegate {
         runtime_style: RuntimeStyle,
     }
 
@@ -85,7 +85,7 @@ wrap_browser_view_delegate! {
         ) -> i32 {
             // Create a new top-level Window for the popup. It will show itself after
             // creation.
-            let mut window_delegate = SimpleWindowDelegate::new(
+            let mut window_delegate = SessionWindowDelegate::new(
                 RefCell::new(popup_browser_view.cloned()),
                 self.runtime_style,
                 ShowState::NORMAL,
@@ -103,17 +103,17 @@ wrap_browser_view_delegate! {
 }
 
 wrap_app! {
-    pub struct SimpleApp;
+    pub struct SessionApp;
 
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(SimpleBrowserProcessHandler::new(Arc::new(Mutex::new(None))))
+            Some(SessionBrowserProcessHandler::new(Arc::new(Mutex::new(None))))
         }
     }
 }
 
 wrap_browser_process_handler! {
-    struct SimpleBrowserProcessHandler {
+    struct SessionBrowserProcessHandler {
         session_context: Arc<Mutex<Option<SessionContext>>>,
     }
 
@@ -156,7 +156,7 @@ wrap_browser_process_handler! {
 
             // One shared browser lifecycle handler can serve multiple browser
             // clients; each client receives its own tab/group navigation policy.
-            let _handler = SimpleHandler::new(use_alloy_style);
+            let _handler = SessionHandler::new(use_alloy_style);
             let mut client = self
                 .client_for_tab("tab_main")
                 .expect("Failed to create the initial CEF client");
@@ -183,7 +183,7 @@ wrap_browser_process_handler! {
             // create the browser using the native platform framework.
             if use_views {
                 // Create the BrowserView.
-                let mut delegate = SimpleBrowserViewDelegate::new(runtime_style);
+                let mut delegate = SessionBrowserViewDelegate::new(runtime_style);
                 let browser_view = browser_view_create(
                     Some(&mut client),
                     Some(&url),
@@ -208,7 +208,7 @@ wrap_browser_process_handler! {
                 };
 
                 // Create the Window. It will show itself after creation.
-                let mut delegate = SimpleWindowDelegate::new(
+                let mut delegate = SessionWindowDelegate::new(
                     RefCell::new(browser_view),
                     runtime_style,
                     initial_show_state,
@@ -222,7 +222,7 @@ wrap_browser_process_handler! {
                 };
 
                 #[cfg(target_os = "windows")]
-                let window_info = window_info.set_as_popup(Default::default(), "cefsimple");
+                let window_info = window_info.set_as_popup(Default::default(), "SessionBrowserRust");
 
                 browser_host_create_browser(
                     Some(&window_info),
@@ -238,11 +238,11 @@ wrap_browser_process_handler! {
     }
 }
 
-impl SimpleBrowserProcessHandler {
+impl SessionBrowserProcessHandler {
     fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
         let session_context = self.session_context.lock().ok()?;
         let navigation_policy = session_context.as_ref()?.navigation_policy(tab_id).ok()?;
-        let handler = SimpleHandler::instance()?;
-        Some(SimpleHandlerClient::new(handler, navigation_policy))
+        let handler = SessionHandler::instance()?;
+        Some(SessionBrowserClient::new(handler, navigation_policy))
     }
 }

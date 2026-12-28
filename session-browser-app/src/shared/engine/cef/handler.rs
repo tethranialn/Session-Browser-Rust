@@ -1,8 +1,6 @@
-use super::branding;
 use cef::*;
-use session_browser_core::navigation::{
-    GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
-};
+use crate::shared::ui::branding;
+use super::{platform::{platform_show_window, platform_title_change}, tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask}};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 fn get_data_uri(data: &[u8], mime_type: &str) -> String {
@@ -11,45 +9,25 @@ fn get_data_uri(data: &[u8], mime_type: &str) -> String {
     format!("data:{mime_type};base64,{uri}")
 }
 
-#[cfg(target_os = "macos")]
-mod mac;
-#[cfg(target_os = "macos")]
-use mac::*;
+static SESSION_HANDLER_INSTANCE: OnceLock<Weak<Mutex<SessionHandler>>> = OnceLock::new();
 
-#[cfg(target_os = "windows")]
-mod win;
-#[cfg(target_os = "windows")]
-use win::*;
-
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux::*;
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn platform_show_window(_browser: Option<&mut Browser>) {
-    // Unsupported desktop targets have no native window activation adapter yet.
-}
-
-static SIMPLE_HANDLER_INSTANCE: OnceLock<Weak<Mutex<SimpleHandler>>> = OnceLock::new();
-
-pub struct SimpleHandler {
+pub struct SessionHandler {
     is_alloy_style: bool,
     browser_list: Vec<Browser>,
     is_closing: bool,
     weak_self: Weak<Mutex<Self>>,
 }
 
-impl SimpleHandler {
+impl SessionHandler {
     pub fn instance() -> Option<Arc<Mutex<Self>>> {
-        SIMPLE_HANDLER_INSTANCE
+        SESSION_HANDLER_INSTANCE
             .get()
             .and_then(|weak| weak.upgrade())
     }
 
     pub fn new(is_alloy_style: bool) -> Arc<Mutex<Self>> {
         Arc::new_cyclic(|weak| {
-            if let Err(instance) = SIMPLE_HANDLER_INSTANCE.set(weak.clone()) {
+            if let Err(instance) = SESSION_HANDLER_INSTANCE.set(weak.clone()) {
                 assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
             }
 
@@ -62,7 +40,7 @@ impl SimpleHandler {
         })
     }
 
-    fn on_title_change(&mut self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+    pub(super) fn on_title_change(&mut self, browser: Option<&mut Browser>, title: Option<&CefString>) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         let title = title.map(CefString::to_string).unwrap_or_default();
@@ -81,7 +59,7 @@ impl SimpleHandler {
         }
     }
 
-    fn on_after_created(&mut self, browser: Option<&mut Browser>) {
+    pub(super) fn on_after_created(&mut self, browser: Option<&mut Browser>) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         let mut browser = browser.cloned().expect("Browser is None");
@@ -104,7 +82,7 @@ impl SimpleHandler {
         self.browser_list.push(browser);
     }
 
-    fn do_close(&mut self, _browser: Option<&mut Browser>) -> bool {
+    pub(super) fn do_close(&mut self, _browser: Option<&mut Browser>) -> bool {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         // Closing the main window requires special handling. See the DoClose()
@@ -120,7 +98,7 @@ impl SimpleHandler {
         false
     }
 
-    fn on_before_close(&mut self, browser: Option<&mut Browser>) {
+    pub(super) fn on_before_close(&mut self, browser: Option<&mut Browser>) {
         debug_assert_ne!(currently_on(ThreadId::UI), 0);
 
         // Remove from the list of existing browsers.
@@ -139,7 +117,7 @@ impl SimpleHandler {
         }
     }
 
-    fn on_load_error(
+    pub(super) fn on_load_error(
         &mut self,
         _browser: Option<&mut Browser>,
         frame: Option<&mut Frame>,
@@ -188,7 +166,7 @@ impl SimpleHandler {
             let this = self
                 .weak_self
                 .upgrade()
-                .expect("Weak reference to SimpleHandler is None");
+                .expect("Weak reference to SessionHandler is None");
             let mut task = ShowMainWindow::new(this);
             post_task(thread_id, Some(&mut task));
             return;
@@ -215,7 +193,7 @@ impl SimpleHandler {
             let this = self
                 .weak_self
                 .upgrade()
-                .expect("Weak reference to SimpleHandler is None");
+                .expect("Weak reference to SessionHandler is None");
             let mut task = CloseAllBrowsers::new(this, force_close);
             post_task(thread_id, Some(&mut task));
             return;
@@ -232,169 +210,3 @@ impl SimpleHandler {
     }
 }
 
-wrap_request_handler! {
-    struct SimpleHandlerRequestHandler {
-        navigation_policy: GroupNavigationPolicy,
-    }
-
-    impl RequestHandler {
-        fn on_before_browse(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            _user_gesture: i32,
-            _is_redirect: i32,
-        ) -> i32 {
-            let Some(request) = request else {
-                return 1;
-            };
-
-            let url = CefString::from(&request.url()).to_string();
-
-            // Allow the one bundled application page. All external top-level
-            // navigation is validated against the owning tab's group policy.
-            if url == super::resources::start_page_url() {
-                return 0;
-            }
-
-            let url_string = CefString::from(url.as_str());
-            let mut parts = Urlparts::default();
-            if parse_url(Some(&url_string), Some(&mut parts)) == 0 {
-                return 1;
-            }
-
-            let scheme = parts.scheme.to_string();
-            let hostname = parts.host.to_string();
-            let username = parts.username.to_string();
-            let password = parts.password.to_string();
-            let target = ParsedNavigationTarget {
-                scheme: &scheme,
-                hostname: &hostname,
-                has_username: !username.is_empty(),
-                has_password: !password.is_empty(),
-                is_about_blank: url == "about:blank",
-            };
-
-            if validate_navigation(&self.navigation_policy, &target).is_err() {
-                1
-            } else {
-                0
-            }
-        }
-    }
-}
-
-wrap_client! {
-    pub struct SimpleHandlerClient {
-        inner: Arc<Mutex<SimpleHandler>>,
-        navigation_policy: GroupNavigationPolicy,
-    }
-
-    impl Client {
-        fn request_handler(&self) -> Option<RequestHandler> {
-            Some(SimpleHandlerRequestHandler::new(
-                self.navigation_policy.clone(),
-            ))
-        }
-
-        fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(SimpleHandlerDisplayHandler::new(self.inner.clone()))
-        }
-
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(SimpleHandlerLifeSpanHandler::new(self.inner.clone()))
-        }
-
-        fn load_handler(&self) -> Option<LoadHandler> {
-            Some(SimpleHandlerLoadHandler::new(self.inner.clone()))
-        }
-    }
-}
-
-wrap_display_handler! {
-    struct SimpleHandlerDisplayHandler {
-        inner: Arc<Mutex<SimpleHandler>>,
-    }
-
-    impl DisplayHandler {
-        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.on_title_change(browser, title);
-        }
-    }
-}
-
-wrap_life_span_handler! {
-    struct SimpleHandlerLifeSpanHandler {
-        inner: Arc<Mutex<SimpleHandler>>,
-    }
-
-    impl LifeSpanHandler {
-        fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.on_after_created(browser);
-        }
-
-        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.do_close(browser).into()
-        }
-
-        fn on_before_close(&self, browser: Option<&mut Browser>) {
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.on_before_close(browser);
-        }
-    }
-}
-
-wrap_load_handler! {
-    struct SimpleHandlerLoadHandler {
-        inner: Arc<Mutex<SimpleHandler>>,
-    }
-
-    impl LoadHandler {
-        fn on_load_error(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            error_code: Errorcode,
-            error_text: Option<&CefString>,
-            failed_url: Option<&CefString>,
-        ) {
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.on_load_error(browser, frame, error_code, error_text, failed_url);
-        }
-    }
-}
-
-wrap_task! {
-    struct ShowMainWindow {
-        inner: Arc<Mutex<SimpleHandler>>,
-    }
-
-    impl Task {
-        fn execute(&self) {
-            debug_assert_ne!(currently_on(ThreadId::UI), 0);
-
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.show_main_window();
-        }
-    }
-}
-
-wrap_task! {
-    struct CloseAllBrowsers {
-        inner: Arc<Mutex<SimpleHandler>>,
-        force_close: bool,
-    }
-
-    impl Task {
-        fn execute(&self) {
-            debug_assert_ne!(currently_on(ThreadId::UI), 0);
-
-            let mut inner = self.inner.lock().expect("Failed to lock inner");
-            inner.close_all_browsers(self.force_close);
-        }
-    }
-}
