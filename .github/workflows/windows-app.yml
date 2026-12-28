@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: "Build, bundle and install-test {session::browser} [R]"
