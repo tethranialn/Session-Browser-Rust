@@ -319,6 +319,19 @@ impl BrowserWorkspace {
         Ok(())
     }
 
+    /// Update only a tab's display title while preserving its last web URL.
+    pub fn update_tab_title(
+        &mut self,
+        tab_id: &str,
+        title: impl Into<String>,
+    ) -> Result<(), WorkspaceError> {
+        let tab = self
+            .find_tab_mut(tab_id)
+            .ok_or(WorkspaceError::TabNotFound)?;
+        tab.title = title.into();
+        Ok(())
+    }
+
     /// Build a persistable snapshot, excluding anonymous tabs and active selection.
     pub fn snapshot_for_persistence(&self) -> WorkspaceSnapshot {
         WorkspaceSnapshot {
