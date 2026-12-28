@@ -250,20 +250,13 @@ impl BrowserWorkspace {
         let group_ref = GroupRef {
             id: group.id.clone(),
             kind: group.kind,
-            tabs: group
-                .tabs
-                .iter()
-                .map(|tab| tab.identity.clone())
-                .collect(),
+            tabs: group.tabs.iter().map(|tab| tab.identity.clone()).collect(),
         };
         Ok(profile_for_tab(&group_ref, &tab.identity)?)
     }
 
     /// Navigation policy for a tab, derived from its containing group.
-    pub fn navigation_policy(
-        &self,
-        tab_id: &str,
-    ) -> Result<GroupNavigationPolicy, WorkspaceError> {
+    pub fn navigation_policy(&self, tab_id: &str) -> Result<GroupNavigationPolicy, WorkspaceError> {
         let (group, _) = self.find_tab(tab_id).ok_or(WorkspaceError::TabNotFound)?;
         Ok(GroupNavigationPolicy {
             kind: group.kind,
