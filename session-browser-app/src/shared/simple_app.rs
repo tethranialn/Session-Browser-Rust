@@ -1,7 +1,7 @@
 use cef::*;
 use std::cell::RefCell;
 
-use super::simple_handler::*;
+use super::{resources, simple_handler::*};
 
 wrap_window_delegate! {
     struct SimpleWindowDelegate {
@@ -136,16 +136,17 @@ wrap_browser_process_handler! {
             // Specify CEF browser settings here.
             let settings = BrowserSettings::default();
 
-            // Check if a "--url=" value was provided via the command-line. If so, use
-            // that instead of the default URL.
-            let url = CefString::from(&command_line.switch_value(Some(&CefString::from("url"))))
-                .to_string();
-            let url = if url.is_empty() {
-                "https://www.google.com/"
+            // Respect an explicit --url=... override; otherwise open the bundled
+            // Session Browser start page without making a network request.
+            let command_line_url =
+                CefString::from(&command_line.switch_value(Some(&CefString::from("url"))))
+                    .to_string();
+            let url = if command_line_url.is_empty() {
+                resources::start_page_url()
             } else {
-                url.as_str()
+                command_line_url
             };
-            let url = CefString::from(url);
+            let url = CefString::from(url.as_str());
 
             // Views is enabled by default (add `--use-native` to disable).
             let use_views = command_line.has_switch(Some(&CefString::from("use-native"))) != 0;

@@ -22,9 +22,9 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::*;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn platform_show_window(_browser: Option<&mut Browser>) {
-    todo!("Implement platform_show_window for non-macOS platforms");
+    // Unsupported desktop targets have no native window activation adapter yet.
 }
 
 static SIMPLE_HANDLER_INSTANCE: OnceLock<Weak<Mutex<SimpleHandler>>> = OnceLock::new();

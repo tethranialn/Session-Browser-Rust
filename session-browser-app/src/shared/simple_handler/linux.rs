@@ -74,3 +74,6 @@ pub fn platform_title_change(browser: Option<&mut Browser>, _title: Option<&CefS
         (xlib.XStoreName)(display as *mut _, _window, title.as_ptr());
     }
 }
+
+/// Linux focus restoration will be connected to the selected window backend.
+pub fn platform_show_window(_browser: Option<&mut Browser>) {}
