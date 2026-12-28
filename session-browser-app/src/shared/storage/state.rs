@@ -1,6 +1,8 @@
 //! Durable state-file access for the Rust browser profile.
+use super::backup::{BackupOptions, BackupService};
 use session_browser_core::{
     accounts::AccountStore,
+    backup::BackupError,
     core::{
         persistence::{
             atomic_write_json, atomic_write_json_preserving_backup, read_json_with_backup_source,
@@ -69,6 +71,27 @@ impl ApplicationStateStore {
             self.recovered_from_backup = false;
         }
         result
+    }
+
+    pub fn export_backup(
+        &self,
+        state: &PersistedApplicationState,
+        password: &str,
+        options: BackupOptions,
+    ) -> Result<Vec<u8>, BackupError> {
+        BackupService::export_encrypted(state, password, options)
+    }
+
+    /// Import a fully decrypted and validated backup before replacing the
+    /// current state file. Failed authentication or validation never touches disk.
+    pub fn restore_backup(
+        &mut self,
+        encrypted_backup: &[u8],
+        password: &str,
+    ) -> Result<PersistedApplicationState, Box<dyn Error>> {
+        let restored = BackupService::import_encrypted(encrypted_backup, password)?;
+        self.save(&restored)?;
+        Ok(restored)
     }
 }
 
