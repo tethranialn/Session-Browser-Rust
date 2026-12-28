@@ -93,6 +93,10 @@ jobs:
         working-directory: session-browser-app
         run: cargo build --release --locked --lib
 
+      - name: Run application unit tests
+        working-directory: session-browser-app
+        run: cargo test --release --locked --lib
+
       - name: Bundle Chromium runtime
         shell: pwsh
         run: |
