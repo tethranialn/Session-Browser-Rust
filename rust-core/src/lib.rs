@@ -15,30 +15,11 @@ pub mod sessions;
 pub mod tabs;
 pub mod workspace;
 
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupKind {
-    Isolated,
-    NormalBrowser,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TabRef {
-    pub id: String,
-    pub anonymous: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GroupRef {
-    pub id: String,
-    pub kind: GroupKind,
-    pub tabs: Vec<TabRef>,
-}
+pub use tabs::{GroupKind, GroupRef, TabRef};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProfileIdentity {
