@@ -32,3 +32,12 @@ cargo test --manifest-path rust-core/Cargo.toml --locked
 ## Лицензия
 
 MIT. См. [LICENSE](LICENSE).
+
+
+## Автоматические Windows prerelease-сборки
+
+Каждое обновление ветки `main` запускает Windows x64 build. Если форматирование, Clippy, unit-тесты и release-сборка проходят успешно, GitHub автоматически публикует отдельный **prerelease** с тегом вида `rust-prerelease-<номер>-<commit>`.
+
+Пока в проекте есть только библиотека `session-browser-core`, поэтому архив prerelease содержит Windows x64 файл Rust-библиотеки (`.rlib`), манифесты Cargo и метаданные сборки. **Это не установщик и не запускаемый браузер.** Окно приложения, вкладки и интеграция Chromium Embedded Framework (CEF) ещё впереди.
+
+Релизы выпускаются только из `main` и только для Windows x64. Они не используют теги вида `v*`.

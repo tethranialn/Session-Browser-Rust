@@ -1,0 +1,105 @@
+name: Windows prerelease
+
+run-name: Windows prerelease for ${{ github.sha }}
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-prerelease:
+    name: Build and publish Windows x64 prerelease
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path rust-core/Cargo.toml --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path rust-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --manifest-path rust-core/Cargo.toml --locked
+
+      - name: Build Windows x64 release library
+        run: cargo build --manifest-path rust-core/Cargo.toml --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Package Windows core library
+        shell: pwsh
+        run: |
+          $targetDir = "rust-core/target/x86_64-pc-windows-msvc/release/deps"
+          $library = Get-ChildItem -Path $targetDir -Filter "libsession_browser_core-*.rlib" -File |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+
+          if ($null -eq $library) {
+            throw "Cargo did not produce the expected Windows .rlib in $targetDir"
+          }
+
+          $stage = "dist/session-browser-core-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $library.FullName (Join-Path $stage "session_browser_core.rlib")
+          Copy-Item "rust-core/Cargo.toml" (Join-Path $stage "Cargo.toml")
+          Copy-Item "rust-core/Cargo.lock" (Join-Path $stage "Cargo.lock")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+
+          $buildInfo = @"
+          Target: x86_64-pc-windows-msvc
+          Commit: $env:GITHUB_SHA
+          Workflow run: $env:GITHUB_RUN_ID
+
+          This archive contains the Session Browser Rust core library only.
+          It is not a standalone executable or an installable browser.
+          Chromium/CEF integration and the browser UI are not implemented yet.
+          "@
+          Set-Content -Path (Join-Path $stage "BUILD_INFO.txt") -Value $buildInfo -Encoding utf8
+
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/session-browser-core-windows-x86_64.zip" -Force
+
+      - name: Publish GitHub prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $tag = "rust-prerelease-$env:GITHUB_RUN_NUMBER-$shortSha"
+          $title = "Session Browser Rust — Windows prerelease #$env:GITHUB_RUN_NUMBER ($shortSha)"
+          $subject = (git log -1 --pretty=%s).Trim()
+          $notes = @"
+          Automated Windows x64 development snapshot.
+
+          - Commit: $env:GITHUB_SHA
+          - Commit message: $subject
+          - Target: x86_64-pc-windows-msvc
+          - Build: Rust core library only
+
+          **Important:** this is not an installable or runnable browser yet. The archive contains the compiled `.rlib` library and Cargo metadata. The browser window, tabs, UI and CEF runtime have not been implemented.
+
+          This is an automatically generated prerelease. It is not a stable release.
+          "@
+
+          $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist/session-browser-core-windows-x86_64.zip" --clobber --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title $title --notes $notes --prerelease --latest=false --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag "dist/session-browser-core-windows-x86_64.zip" --target $env:GITHUB_SHA --title $title --notes $notes --prerelease --latest=false --repo $env:GITHUB_REPOSITORY
+          }
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
