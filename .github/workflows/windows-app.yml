@@ -172,7 +172,7 @@ jobs:
             throw "Installer output was not created: $installer"
           }
 
-          $testInstall = Join-Path $env:RUNNER_TEMP "Session Browser Smoke"
+          $testInstall = Join-Path $env:RUNNER_TEMP "SessionBrowserSmoke"
           $installArgs = @(
             "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
