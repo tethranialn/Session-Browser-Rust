@@ -556,6 +556,31 @@ mod tests {
     }
 
     #[test]
+    fn title_only_updates_preserve_the_last_saved_web_address() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace
+            .create_tab("group_main", "tab_one", false)
+            .unwrap();
+        workspace
+            .update_tab_navigation(
+                "tab_one",
+                Some("https://example.com/account".to_owned()),
+                "Account",
+            )
+            .unwrap();
+        workspace
+            .update_tab_title("tab_one", "Signed-in account")
+            .unwrap();
+
+        let tab = workspace.tab("tab_one").unwrap();
+        assert_eq!(tab.url.as_deref(), Some("https://example.com/account"));
+        assert_eq!(tab.title, "Signed-in account");
+    }
+
+    #[test]
     fn snapshots_round_trip_regular_tabs_but_never_anonymous_tabs_or_active_selection() {
         let mut workspace = BrowserWorkspace::default();
         workspace
