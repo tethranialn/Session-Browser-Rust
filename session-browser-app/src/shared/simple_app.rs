@@ -1,5 +1,8 @@
 use cef::*;
-use std::{cell::RefCell, sync::{Arc, Mutex}};
+use std::{
+    cell::RefCell,
+    sync::{Arc, Mutex},
+};
 
 use super::{resources, session_context::SessionContext, simple_handler::*};
 
@@ -129,7 +132,10 @@ wrap_browser_process_handler! {
             // context. Clone the CEF wrapper so the workspace borrow can end
             // before the per-tab client is created.
             let mut request_context = {
-                let mut session_context = self.session_context.lock().expect("Failed to lock Session Browser workspace");
+                let mut session_context = self
+                    .session_context
+                    .lock()
+                    .expect("Failed to lock Session Browser workspace");
                 if session_context.is_none() {
                     *session_context = Some(
                         SessionContext::new()
@@ -221,7 +227,7 @@ wrap_browser_process_handler! {
                     Some(&url),
                     Some(&settings),
                     None,
-                    Some(request_context),
+                    Some(&mut request_context),
                 );
             }
         }
