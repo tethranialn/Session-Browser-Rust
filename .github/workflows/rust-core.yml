@@ -2,7 +2,7 @@ name: Rust core
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "Sliced"]
     paths:
       - "rust-core/**"
       - ".github/workflows/rust-core.yml"
