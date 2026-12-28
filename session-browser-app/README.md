@@ -14,7 +14,7 @@ The current milestone includes:
 
 The workspace and policy code is covered by Rust unit tests. The CEF integration has been added to the app but still needs a successful Windows build and runtime smoke test before it is considered verified.
 
-This is still a browser shell, not a feature-complete port of the Electron release. Visible tab controls, an address bar, full group management, session restoration, permissions, downloads and the rest of the Session Browser UI are subsequent milestones.
+This is still a browser shell, not a feature-complete port of the Electron release. Visible tab controls, an address bar, full group management, session restoration, permissions, downloads and the rest of the {session::browser} [R] UI are subsequent milestones.
 
 Build on Windows after generating `resources/session_browser_r.ico`, exporting the matching CEF binaries and setting `CEF_PATH`:
 

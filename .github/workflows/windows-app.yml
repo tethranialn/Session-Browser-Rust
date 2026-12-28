@@ -1,6 +1,6 @@
-name: Windows application build
+name: "{session::browser} [R] — Windows application build"
 
-run-name: Windows app build for ${{ github.sha }}
+run-name: "{session::browser} [R] build for ${{ github.sha }}"
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build, bundle and install-test Session Browser
+    name: "Build, bundle and install-test {session::browser} [R]"
     runs-on: windows-latest
     steps:
       - name: Check out source
