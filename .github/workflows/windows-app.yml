@@ -49,9 +49,6 @@ jobs:
           "CEF_PATH=$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PATH=$env:PATH;$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Install CEF bundler
-        run: cargo install cef --version "158.1.1+158.0.7" --locked --features build-util --bin bundle-cef-app
-
       - name: Format check
         run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all -- --check
 
@@ -75,8 +72,69 @@ jobs:
         run: cargo build --release --locked --lib
 
       - name: Bundle Chromium runtime
-        working-directory: session-browser-app
-        run: bundle-cef-app session_browser --release --output ../dist/Session-Browser
+        shell: pwsh
+        run: |
+          $cefPath = $env:CEF_PATH
+          $targetRelease = "session-browser-app/target/release"
+          $bundle = "dist/Session-Browser"
+          $browserDll = Join-Path $targetRelease "session_browser.dll"
+          $bootstrap = Join-Path $cefPath "bootstrap.exe"
+          $locales = Join-Path $cefPath "locales"
+
+          foreach ($required in @($browserDll, $bootstrap, $locales)) {
+            if (-not (Test-Path $required)) {
+              throw "Required CEF bundle input is missing: $required"
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+
+          # Follow the upstream cef-rs Windows bundle layout: copy all CEF
+          # runtime files except unrelated executables, then copy locales.
+          Get-ChildItem -Path $cefPath -File |
+            Where-Object { $_.Extension -ne ".exe" } |
+            Copy-Item -Destination $bundle -Force
+
+          Copy-Item -Path $locales -Destination (Join-Path $bundle "locales") -Recurse -Force
+          Copy-Item -Path $browserDll -Destination (Join-Path $bundle "session_browser.dll") -Force
+          Copy-Item -Path $bootstrap -Destination (Join-Path $bundle "session_browser.exe") -Force
+
+          $pdb = Join-Path $targetRelease "session_browser.pdb"
+          if (Test-Path $pdb) {
+            Copy-Item -Path $pdb -Destination (Join-Path $bundle "session_browser.pdb") -Force
+          }
+
+          $manifest = @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"/>
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+      <maxversiontested Id="10.0.18362.0"/>
+    </application>
+  </compatibility>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="Win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
+'@
+          Set-Content -Path (Join-Path $bundle "session_browser.exe.manifest") -Value $manifest -Encoding utf8
+
+          Write-Host "Prepared CEF application bundle in $bundle"
+          Get-ChildItem -Path $bundle -File | Select-Object Name, Length
 
       - name: Compile Windows installer
         shell: pwsh
