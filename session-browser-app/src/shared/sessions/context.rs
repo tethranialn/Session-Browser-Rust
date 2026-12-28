@@ -113,6 +113,25 @@ impl SessionContext {
         self.save()
     }
 
+    /// Persist the current address/title and append a safe HTTP(S) history entry.
+    pub fn record_tab_navigation(
+        &mut self,
+        tab_id: &str,
+        url: String,
+        title: impl Into<String>,
+        visited_at: i64,
+    ) -> Result<(), Box<dyn Error>> {
+        let title = title.into();
+        self.workspace
+            .update_tab_navigation(tab_id, Some(url.clone()), title.clone())?;
+        self.persisted_state
+            .library
+            .history
+            .record(&url, &title, visited_at)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("invalid history entry: {error:?}")))?;
+        self.save()
+    }
+
     pub fn update_tab_title(
         &mut self,
         tab_id: &str,
