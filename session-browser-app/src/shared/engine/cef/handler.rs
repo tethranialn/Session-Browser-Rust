@@ -151,7 +151,7 @@ impl SessionHandler {
             if let Ok(mut session_context) = self.session_context.lock() {
                 if let Some(session_context) = session_context.as_mut() {
                     if let Err(error) = session_context.save() {
-                        eprintln!("Failed to save {session::browser} [R] state: {error}");
+                        eprintln!("Failed to save {{session::browser}} [R] state: {error}");
                     }
                 }
             }
