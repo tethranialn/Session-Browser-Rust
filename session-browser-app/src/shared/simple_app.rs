@@ -1,7 +1,7 @@
 use cef::*;
 use std::cell::RefCell;
 
-use super::{resources, simple_handler::*};
+use super::{resources, session_context::SessionContext, simple_handler::*};
 
 wrap_window_delegate! {
     struct SimpleWindowDelegate {
@@ -101,7 +101,10 @@ wrap_app! {
 
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(SimpleBrowserProcessHandler::new(RefCell::new(None)))
+            Some(SimpleBrowserProcessHandler::new(
+                RefCell::new(None),
+                RefCell::new(None),
+            ))
         }
     }
 }
@@ -109,6 +112,7 @@ wrap_app! {
 wrap_browser_process_handler! {
     struct SimpleBrowserProcessHandler {
         client: RefCell<Option<Client>>,
+        session_context: RefCell<Option<SessionContext>>,
     }
 
     impl BrowserProcessHandler {
@@ -132,6 +136,22 @@ wrap_browser_process_handler! {
                     use_alloy_style,
                 )));
             }
+
+            // Create the initial workspace and its profile-backed CEF request
+            // context. The same context will be reused by tabs that share its
+            // logical profile identity.
+            let mut session_context = self.session_context.borrow_mut();
+            if session_context.is_none() {
+                *session_context = Some(
+                    SessionContext::new()
+                        .expect("Failed to initialize the Session Browser workspace"),
+                );
+            }
+            let request_context = session_context
+                .as_mut()
+                .expect("Session Browser workspace is unavailable")
+                .context_for_tab("tab_main")
+                .expect("Failed to create the initial CEF request context");
 
             // Specify CEF browser settings here.
             let settings = BrowserSettings::default();
@@ -162,7 +182,7 @@ wrap_browser_process_handler! {
                     Some(&url),
                     Some(&settings),
                     None,
-                    None,
+                    Some(request_context),
                     Some(&mut delegate),
                 );
 
@@ -204,7 +224,7 @@ wrap_browser_process_handler! {
                     Some(&url),
                     Some(&settings),
                     None,
-                    None,
+                    Some(request_context),
                 );
             }
         }

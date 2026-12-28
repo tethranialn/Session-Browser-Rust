@@ -3,6 +3,7 @@
 use cef::*;
 
 pub mod resources;
+pub mod session_context;
 pub mod simple_app;
 pub mod simple_handler;
 #[cfg(target_os = "windows")]
