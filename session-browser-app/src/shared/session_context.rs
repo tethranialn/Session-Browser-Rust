@@ -2,12 +2,7 @@
 
 use cef::*;
 use session_browser_core::{BrowserWorkspace, GroupKind, WorkspaceError};
-use std::{
-    collections::HashMap,
-    error::Error,
-    io,
-    path::PathBuf,
-};
+use std::{collections::HashMap, error::Error, io, path::PathBuf};
 
 pub struct SessionContext {
     workspace: BrowserWorkspace,
@@ -44,10 +39,7 @@ impl SessionContext {
     ///
     /// Persistent profiles receive a dedicated directory. Anonymous profiles
     /// use an empty cache path and never write their browsing data to disk.
-    pub fn context_for_tab(
-        &mut self,
-        tab_id: &str,
-    ) -> Result<&mut RequestContext, Box<dyn Error>> {
+    pub fn context_for_tab(&mut self, tab_id: &str) -> Result<&mut RequestContext, Box<dyn Error>> {
         let profile = self.workspace.profile_for_tab(tab_id)?;
         if !self.contexts.contains_key(&profile.partition_name) {
             let cache_path = if profile.persistent {
@@ -65,7 +57,8 @@ impl SessionContext {
             };
             let context = request_context_create_context(Some(&settings), None)
                 .ok_or_else(|| io::Error::other("CEF failed to create a request context"))?;
-            self.contexts.insert(profile.partition_name.clone(), context);
+            self.contexts
+                .insert(profile.partition_name.clone(), context);
         }
 
         self.contexts
