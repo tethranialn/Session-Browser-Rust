@@ -98,7 +98,7 @@ fn ask_to_install(update: &AvailableUpdate) -> bool {
         "стабильная версия"
     };
     let message = format!(
-        "Доступно обновление {session::browser} [R]: {} ({release_kind}).\n\nУстановить его сейчас?",
+        "Доступно обновление {{session::browser}} [R]: {} ({release_kind}).\n\nУстановить его сейчас?",
         update.name
     );
     let message = wide_null(&message);
@@ -177,6 +177,6 @@ pub fn check_for_updates() {
 
     if let Err(error) = result {
         // Updates must never prevent the browser from starting.
-        eprintln!("{session::browser} [R] update check failed: {error}");
+        eprintln!("{{session::browser}} [R] update check failed: {error}");
     }
 }
