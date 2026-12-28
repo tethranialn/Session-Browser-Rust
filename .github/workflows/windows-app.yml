@@ -104,18 +104,38 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
           Set-Content -Path "$installer.sha256" -Value "$hash  Session-Browser-Rust-setup.exe" -Encoding ascii
 
-      - name: Smoke-test browser executable
+      - name: Smoke-test the actual Windows installer
         shell: pwsh
         run: |
-          $app = "dist/Session-Browser/session_browser.exe"
-          if (-not (Test-Path $app)) {
-            throw "Bundled browser executable was not found: $app"
+          $installer = "dist/installer/Session-Browser-Rust-setup.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer output was not created: $installer"
           }
+
+          $testInstall = Join-Path $env:RUNNER_TEMP "Session Browser Smoke"
+          $installArgs = @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/CURRENTUSER",
+            "/DIR=$testInstall"
+          )
+          $installProcess = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+          if ($installProcess.ExitCode -ne 0) {
+            throw "The generated installer failed with exit code $($installProcess.ExitCode)."
+          }
+
+          $app = Join-Path $testInstall "session_browser.exe"
+          if (-not (Test-Path $app)) {
+            throw "Installed browser executable was not found: $app"
+          }
+
           $process = Start-Process -FilePath $app -PassThru
-          Start-Sleep -Seconds 8
+          Start-Sleep -Seconds 20
           $process.Refresh()
           if ($process.HasExited) {
-            throw "Session Browser exited during startup smoke test (exit code $($process.ExitCode))."
+            throw "Installed Session Browser exited during startup smoke test (exit code $($process.ExitCode))."
           }
           Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 
