@@ -135,10 +135,9 @@ wrap_browser_process_handler! {
                 RuntimeStyle::DEFAULT
             };
 
-            // Create the initial workspace and profile-backed CEF request
-            // context. Clone the CEF wrapper so the workspace borrow can end
-            // before the per-tab client is created.
-            let mut request_context = {
+            // Restore the workspace and profile-backed CEF context. The first
+            // saved regular tab is activated; anonymous tabs are never restored.
+            let (mut request_context, active_tab_id, saved_url, open_start_page) = {
                 let mut session_context = self
                     .session_context
                     .lock()
@@ -150,19 +149,28 @@ wrap_browser_process_handler! {
                     );
                 }
 
-                session_context
+                let session_context = session_context
                     .as_mut()
-                    .expect("{session::browser} [R] workspace is unavailable")
-                    .context_for_tab("tab_main")
+                    .expect("{session::browser} [R] workspace is unavailable");
+                let active_tab_id = session_context
+                    .active_tab_id()
+                    .expect("The restored workspace has no active startup tab")
+                    .to_owned();
+                let saved_url = session_context.tab_url(&active_tab_id).map(str::to_owned);
+                let open_start_page = session_context.settings().open_start_page_on_startup;
+                let request_context = session_context
+                    .context_for_tab(&active_tab_id)
                     .expect("Failed to create the initial CEF request context")
-                    .clone()
+                    .clone();
+                (request_context, active_tab_id, saved_url, open_start_page)
             };
 
-            // One shared browser lifecycle handler can serve multiple browser
-            // clients; each client receives its own tab/group navigation policy.
-            let _handler = SessionHandler::new(use_alloy_style);
+            // One shared browser lifecycle handler serves all CEF clients and
+            // flushes durable state after the final browser window closes.
+            let _handler =
+                SessionHandler::new(use_alloy_style, self.session_context.clone());
             let mut client = self
-                .client_for_tab("tab_main")
+                .client_for_tab(&active_tab_id)
                 .expect("Failed to create the initial CEF client");
 
             // Specify CEF browser settings here.
@@ -173,10 +181,14 @@ wrap_browser_process_handler! {
             let command_line_url =
                 CefString::from(&command_line.switch_value(Some(&CefString::from("url"))))
                     .to_string();
-            let url = if command_line_url.is_empty() {
+            let url = if !command_line_url.is_empty() {
+                command_line_url
+            } else if let Some(saved_url) = saved_url {
+                saved_url
+            } else if open_start_page {
                 resources::start_page_url()
             } else {
-                command_line_url
+                "about:blank".to_owned()
             };
             let url = CefString::from(url.as_str());
 
