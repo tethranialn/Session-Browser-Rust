@@ -31,6 +31,7 @@ jobs:
         with:
           path: .cef
           key: cef-windows-x86_64-158.1.1
+          save-always: true
 
       - name: Install CEF runtime
         if: steps.cache-cef.outputs.cache-hit != 'true'
