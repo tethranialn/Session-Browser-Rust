@@ -3,14 +3,7 @@ use reqwest::blocking::Client;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{
-    env,
-    fs::File,
-    io::Write,
-    path::PathBuf,
-    process::Command,
-    time::Duration,
-};
+use std::{env, fs::File, io::Write, path::PathBuf, process::Command, time::Duration};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONINFORMATION, MB_YESNO, MessageBoxW,
 };
@@ -49,7 +42,10 @@ fn wide_null(value: &str) -> Vec<u16> {
 
 fn client() -> Result<Client, reqwest::Error> {
     Client::builder()
-        .user_agent(concat!("Session-Browser/", env!("SESSION_BROWSER_BUILD_VERSION")))
+        .user_agent(concat!(
+            "Session-Browser/",
+            env!("SESSION_BROWSER_BUILD_VERSION")
+        ))
         .timeout(Duration::from_secs(8))
         .build()
 }
@@ -73,8 +69,14 @@ fn find_update(client: &Client) -> Result<Option<AvailableUpdate>, Box<dyn std::
                 return None;
             }
 
-            let installer = release.assets.iter().find(|asset| asset.name == INSTALLER_ASSET)?;
-            let checksum = release.assets.iter().find(|asset| asset.name == CHECKSUM_ASSET)?;
+            let installer = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == INSTALLER_ASSET)?;
+            let checksum = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == CHECKSUM_ASSET)?;
 
             Some(AvailableUpdate {
                 version,
@@ -122,7 +124,10 @@ fn download(client: &Client, url: &str) -> Result<Vec<u8>, Box<dyn std::error::E
     Ok(bytes.to_vec())
 }
 
-fn verify_checksum(installer: &[u8], checksum_text: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+fn verify_checksum(
+    installer: &[u8],
+    checksum_text: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
     let checksum_text = std::str::from_utf8(checksum_text)?;
     let expected = checksum_text
         .split_whitespace()
@@ -145,21 +150,14 @@ fn install_update(
     let checksum = download(client, &update.checksum_url)?;
     verify_checksum(&installer, &checksum)?;
 
-    let installer_path: PathBuf = env::temp_dir().join(format!(
-        "Session-Browser-Rust-setup-{}.exe",
-        update.version
-    ));
+    let installer_path: PathBuf =
+        env::temp_dir().join(format!("Session-Browser-Rust-setup-{}.exe", update.version));
     let mut file = File::create(&installer_path)?;
     file.write_all(&installer)?;
     file.sync_all()?;
 
     Command::new(&installer_path)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/SP-",
-        ])
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
         .spawn()?;
 
     // The installer can now replace the files after this browser process exits.
