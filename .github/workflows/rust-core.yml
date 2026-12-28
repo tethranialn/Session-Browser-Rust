@@ -1,5 +1,6 @@
 name: Rust core
 
+# Keep the engine-independent domain suite green on the migration branch as well.
 on:
   push:
     branches: ["main", "Sliced"]
