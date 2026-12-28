@@ -108,7 +108,3 @@ fn profile_root() -> Result<PathBuf, Box<dyn Error>> {
     Ok(base.join("Session Browser").join("Rust").join("Profiles"))
 }
 
-#[allow(dead_code)]
-fn _assert_workspace_error_is_reportable(error: WorkspaceError) -> String {
-    error.to_string()
-}
