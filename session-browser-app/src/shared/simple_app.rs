@@ -138,17 +138,17 @@ wrap_browser_process_handler! {
                 let mut session_context = self
                     .session_context
                     .lock()
-                    .expect("Failed to lock Session Browser workspace");
+                    .expect("Failed to lock {session::browser} [R] workspace");
                 if session_context.is_none() {
                     *session_context = Some(
                         SessionContext::new()
-                            .expect("Failed to initialize the Session Browser workspace"),
+                            .expect("Failed to initialize the {session::browser} [R] workspace"),
                     );
                 }
 
                 session_context
                     .as_mut()
-                    .expect("Session Browser workspace is unavailable")
+                    .expect("{session::browser} [R] workspace is unavailable")
                     .context_for_tab("tab_main")
                     .expect("Failed to create the initial CEF request context")
                     .clone()
