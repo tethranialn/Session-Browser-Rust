@@ -104,4 +104,3 @@ fn profile_root() -> Result<PathBuf, Box<dyn Error>> {
 
     Ok(base.join("Session Browser").join("Rust").join("Profiles"))
 }
-
