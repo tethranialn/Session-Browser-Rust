@@ -80,8 +80,12 @@ mod tests {
     #[test]
     fn state_validation_rejects_unknown_schema_and_drops_orphan_permissions() {
         let mut workspace = BrowserWorkspace::default();
-        workspace.create_group("group_main", GroupKind::NormalBrowser, None).unwrap();
-        workspace.create_tab("group_main", "tab_one", false).unwrap();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace
+            .create_tab("group_main", "tab_one", false)
+            .unwrap();
         let mut state = PersistedApplicationState {
             schema_version: APPLICATION_STATE_VERSION,
             workspace: workspace.snapshot_for_persistence(),
@@ -103,16 +107,22 @@ mod tests {
             PermissionDecision::Allow,
         );
         state.validate_and_normalize().unwrap();
-        assert!(state.permissions.get(
-            "psb_group_main",
-            "https://example.com",
-            PermissionName::Notifications
-        ).is_some());
-        assert!(state.permissions.get(
-            "psb_group_orphan",
-            "https://example.com",
-            PermissionName::Notifications
-        ).is_none());
+        assert!(state
+            .permissions
+            .get(
+                "psb_group_main",
+                "https://example.com",
+                PermissionName::Notifications
+            )
+            .is_some());
+        assert!(state
+            .permissions
+            .get(
+                "psb_group_orphan",
+                "https://example.com",
+                PermissionName::Notifications
+            )
+            .is_none());
 
         state.schema_version = 999;
         assert_eq!(
@@ -124,11 +134,14 @@ mod tests {
     #[test]
     fn duplicate_account_ids_are_reported_as_invalid_state() {
         let mut workspace = BrowserWorkspace::default();
-        workspace.create_group("group_main", GroupKind::NormalBrowser, None).unwrap();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
         let accounts: AccountStore = serde_json::from_value(serde_json::json!([
             Account::new("account_one", "Primary", "user@example.test"),
             Account::new("account_one", "Duplicate", "other@example.test")
-        ])).unwrap();
+        ]))
+        .unwrap();
         let mut state = PersistedApplicationState {
             schema_version: APPLICATION_STATE_VERSION,
             workspace: workspace.snapshot_for_persistence(),

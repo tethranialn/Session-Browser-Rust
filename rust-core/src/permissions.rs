@@ -5,31 +5,47 @@ use url::Url;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum PermissionName {
-    #[serde(rename = "media-audio")] MediaAudio,
-    #[serde(rename = "media-video")] MediaVideo,
-    #[serde(rename = "display-capture")] DisplayCapture,
+    #[serde(rename = "media-audio")]
+    MediaAudio,
+    #[serde(rename = "media-video")]
+    MediaVideo,
+    #[serde(rename = "display-capture")]
+    DisplayCapture,
     Geolocation,
-    #[serde(rename = "geolocation-approximate")] GeolocationApproximate,
+    #[serde(rename = "geolocation-approximate")]
+    GeolocationApproximate,
     Notifications,
-    #[serde(rename = "clipboard-read")] ClipboardRead,
-    #[serde(rename = "clipboard-sanitized-write")] ClipboardSanitizedWrite,
+    #[serde(rename = "clipboard-read")]
+    ClipboardRead,
+    #[serde(rename = "clipboard-sanitized-write")]
+    ClipboardSanitizedWrite,
     Midi,
-    #[serde(rename = "midiSysex")] MidiSysex,
-    #[serde(rename = "pointerLock")] PointerLock,
+    #[serde(rename = "midiSysex")]
+    MidiSysex,
+    #[serde(rename = "pointerLock")]
+    PointerLock,
     Fullscreen,
-    #[serde(rename = "openExternal")] OpenExternal,
+    #[serde(rename = "openExternal")]
+    OpenExternal,
     Serial,
     Usb,
     Hid,
-    #[serde(rename = "local-fonts")] LocalFonts,
-    #[serde(rename = "idle-detection")] IdleDetection,
-    #[serde(rename = "local-network")] LocalNetwork,
-    #[serde(rename = "loopback-network")] LoopbackNetwork,
+    #[serde(rename = "local-fonts")]
+    LocalFonts,
+    #[serde(rename = "idle-detection")]
+    IdleDetection,
+    #[serde(rename = "local-network")]
+    LocalNetwork,
+    #[serde(rename = "loopback-network")]
+    LoopbackNetwork,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PermissionDecision { Allow, Deny }
+pub enum PermissionDecision {
+    Allow,
+    Deny,
+}
 
 pub type OriginRules = BTreeMap<PermissionName, PermissionDecision>;
 pub type SessionRules = BTreeMap<String, OriginRules>;
@@ -39,16 +55,37 @@ pub type SessionRules = BTreeMap<String, OriginRules>;
 pub struct PermissionStore(BTreeMap<String, SessionRules>);
 
 impl PermissionStore {
-    pub fn set(&mut self, session_key: &str, origin: &str, permission: PermissionName, decision: PermissionDecision) -> bool {
-        if !valid_session_key(session_key) || canonical_origin(origin).as_deref() != Some(origin) { return false; }
-        self.0.entry(session_key.to_owned()).or_default()
-            .entry(origin.to_owned()).or_default().insert(permission, decision);
+    pub fn set(
+        &mut self,
+        session_key: &str,
+        origin: &str,
+        permission: PermissionName,
+        decision: PermissionDecision,
+    ) -> bool {
+        if !valid_session_key(session_key) || canonical_origin(origin).as_deref() != Some(origin) {
+            return false;
+        }
+        self.0
+            .entry(session_key.to_owned())
+            .or_default()
+            .entry(origin.to_owned())
+            .or_default()
+            .insert(permission, decision);
         true
     }
 
-    pub fn get(&self, session_key: &str, origin: &str, permission: PermissionName) -> Option<PermissionDecision> {
+    pub fn get(
+        &self,
+        session_key: &str,
+        origin: &str,
+        permission: PermissionName,
+    ) -> Option<PermissionDecision> {
         let origin = canonical_origin(origin)?;
-        self.0.get(session_key)?.get(&origin)?.get(&permission).copied()
+        self.0
+            .get(session_key)?
+            .get(&origin)?
+            .get(&permission)
+            .copied()
     }
 
     /// Missing rules are denied. Callers must never treat absence as permission.
@@ -62,20 +99,33 @@ impl PermissionStore {
 
     pub fn normalize(&mut self, valid_session_keys: &BTreeSet<String>) {
         self.0.retain(|key, origins| {
-            if !valid_session_keys.contains(key) || !valid_session_key(key) { return false; }
-            origins.retain(|origin, rules| canonical_origin(origin).as_deref() == Some(origin) && !rules.is_empty());
+            if !valid_session_keys.contains(key) || !valid_session_key(key) {
+                return false;
+            }
+            origins.retain(|origin, rules| {
+                canonical_origin(origin).as_deref() == Some(origin) && !rules.is_empty()
+            });
             !origins.is_empty()
         });
     }
 
-    pub fn session_count(&self) -> usize { self.0.len() }
-    pub fn origin_count(&self) -> usize { self.0.values().map(BTreeMap::len).sum() }
+    pub fn session_count(&self) -> usize {
+        self.0.len()
+    }
+    pub fn origin_count(&self) -> usize {
+        self.0.values().map(BTreeMap::len).sum()
+    }
 }
 
 pub fn canonical_origin(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty()
-        || url.password().is_some() || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return None;
     }
     let origin = url.origin().ascii_serialization();
@@ -85,7 +135,10 @@ pub fn canonical_origin(value: &str) -> Option<String> {
 fn valid_session_key(value: &str) -> bool {
     ["psb_group_", "psb_tab_"].iter().any(|prefix| {
         value.strip_prefix(prefix).is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
     })
 }
@@ -97,26 +150,72 @@ mod tests {
     #[test]
     fn permissions_are_default_deny_and_scoped_to_each_session() {
         let mut permissions = PermissionStore::default();
-        assert!(!permissions.is_allowed("psb_group_main", "https://example.com", PermissionName::Notifications));
-        assert!(permissions.set("psb_group_main", "https://example.com", PermissionName::Notifications, PermissionDecision::Allow));
-        assert!(permissions.is_allowed("psb_group_main", "https://example.com", PermissionName::Notifications));
-        assert!(!permissions.is_allowed("psb_tab_other", "https://example.com", PermissionName::Notifications));
+        assert!(!permissions.is_allowed(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications
+        ));
+        assert!(permissions.set(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications,
+            PermissionDecision::Allow
+        ));
+        assert!(permissions.is_allowed(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications
+        ));
+        assert!(!permissions.is_allowed(
+            "psb_tab_other",
+            "https://example.com",
+            PermissionName::Notifications
+        ));
     }
 
     #[test]
     fn invalid_origins_and_ephemeral_keys_cannot_receive_rules() {
         let mut permissions = PermissionStore::default();
-        assert!(!permissions.set("psb_anon_tab_private", "https://example.com", PermissionName::Geolocation, PermissionDecision::Allow));
-        assert!(!permissions.set("psb_group_main", "https://user:pass@example.com", PermissionName::Geolocation, PermissionDecision::Allow));
-        assert!(!permissions.set("psb_group_main", "https://example.com/path", PermissionName::Geolocation, PermissionDecision::Allow));
+        assert!(!permissions.set(
+            "psb_anon_tab_private",
+            "https://example.com",
+            PermissionName::Geolocation,
+            PermissionDecision::Allow
+        ));
+        assert!(!permissions.set(
+            "psb_group_main",
+            "https://user:pass@example.com",
+            PermissionName::Geolocation,
+            PermissionDecision::Allow
+        ));
+        assert!(!permissions.set(
+            "psb_group_main",
+            "https://example.com/path",
+            PermissionName::Geolocation,
+            PermissionDecision::Allow
+        ));
     }
 
     #[test]
     fn normalization_discards_orphan_sessions_and_malformed_origins() {
         let mut permissions = PermissionStore::default();
-        permissions.set("psb_group_main", "https://example.com", PermissionName::Notifications, PermissionDecision::Allow);
-        permissions.set("psb_group_orphan", "https://example.com", PermissionName::Notifications, PermissionDecision::Allow);
-        permissions.0.entry("psb_group_main".into()).or_default().insert("https://example.com/path".into(), OriginRules::new());
+        permissions.set(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications,
+            PermissionDecision::Allow,
+        );
+        permissions.set(
+            "psb_group_orphan",
+            "https://example.com",
+            PermissionName::Notifications,
+            PermissionDecision::Allow,
+        );
+        permissions
+            .0
+            .entry("psb_group_main".into())
+            .or_default()
+            .insert("https://example.com/path".into(), OriginRules::new());
         permissions.normalize(&BTreeSet::from(["psb_group_main".to_owned()]));
         assert_eq!(permissions.session_count(), 1);
         assert_eq!(permissions.origin_count(), 1);
@@ -125,7 +224,10 @@ mod tests {
     #[test]
     fn canonical_origin_rejects_non_web_schemes_and_noncanonical_paths() {
         assert_eq!(canonical_origin("file:///tmp"), None);
-        assert_eq!(canonical_origin("https://example.com"), Some("https://example.com".into()));
+        assert_eq!(
+            canonical_origin("https://example.com"),
+            Some("https://example.com".into())
+        );
         assert_eq!(canonical_origin("https://example.com/"), None);
     }
 }

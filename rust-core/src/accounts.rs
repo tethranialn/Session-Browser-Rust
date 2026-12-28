@@ -19,8 +19,18 @@ pub struct Account {
 }
 
 impl Account {
-    pub fn new(id: impl Into<String>, name: impl Into<String>, username: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), username: username.into(), encrypted_password: None, has_password: false }
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        username: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            username: username.into(),
+            encrypted_password: None,
+            has_password: false,
+        }
     }
 
     /// Create an export copy. Password ciphertext is opt-in and never promoted into plaintext.
@@ -40,7 +50,10 @@ impl Account {
             self.has_password = false;
             self.encrypted_password = None;
         } else {
-            self.has_password = self.encrypted_password.as_ref().is_some_and(|value| !value.is_empty());
+            self.has_password = self
+                .encrypted_password
+                .as_ref()
+                .is_some_and(|value| !value.is_empty());
         }
     }
 }
@@ -50,58 +63,97 @@ impl Account {
 pub struct AccountStore(Vec<Account>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccountError { InvalidId, DuplicateId, NotFound, LimitReached, InvalidAccount }
+pub enum AccountError {
+    InvalidId,
+    DuplicateId,
+    NotFound,
+    LimitReached,
+    InvalidAccount,
+}
 
 impl AccountStore {
-    pub fn as_slice(&self) -> &[Account] { &self.0 }
+    pub fn as_slice(&self) -> &[Account] {
+        &self.0
+    }
 
     pub fn add(&mut self, mut account: Account) -> Result<(), AccountError> {
-        if !valid_id(&account.id) { return Err(AccountError::InvalidId); }
-        if self.0.iter().any(|entry| entry.id == account.id) { return Err(AccountError::DuplicateId); }
-        if self.0.len() >= MAX_ACCOUNTS { return Err(AccountError::LimitReached); }
+        if !valid_id(&account.id) {
+            return Err(AccountError::InvalidId);
+        }
+        if self.0.iter().any(|entry| entry.id == account.id) {
+            return Err(AccountError::DuplicateId);
+        }
+        if self.0.len() >= MAX_ACCOUNTS {
+            return Err(AccountError::LimitReached);
+        }
         account.normalize();
-        if account.name.is_empty() || account.username.is_empty() { return Err(AccountError::InvalidAccount); }
+        if account.name.is_empty() || account.username.is_empty() {
+            return Err(AccountError::InvalidAccount);
+        }
         self.0.push(account);
         Ok(())
     }
 
     pub fn update(&mut self, mut account: Account) -> Result<(), AccountError> {
-        if !valid_id(&account.id) { return Err(AccountError::InvalidId); }
+        if !valid_id(&account.id) {
+            return Err(AccountError::InvalidId);
+        }
         let Some(existing) = self.0.iter_mut().find(|entry| entry.id == account.id) else {
             return Err(AccountError::NotFound);
         };
         account.normalize();
-        if account.name.is_empty() || account.username.is_empty() { return Err(AccountError::InvalidAccount); }
+        if account.name.is_empty() || account.username.is_empty() {
+            return Err(AccountError::InvalidAccount);
+        }
         *existing = account;
         Ok(())
     }
 
     pub fn remove(&mut self, id: &str) -> Result<Account, AccountError> {
-        let index = self.0.iter().position(|entry| entry.id == id).ok_or(AccountError::NotFound)?;
+        let index = self
+            .0
+            .iter()
+            .position(|entry| entry.id == id)
+            .ok_or(AccountError::NotFound)?;
         Ok(self.0.remove(index))
     }
 
     pub fn normalize(&mut self) -> Result<(), AccountError> {
-        if self.0.len() > MAX_ACCOUNTS { return Err(AccountError::LimitReached); }
+        if self.0.len() > MAX_ACCOUNTS {
+            return Err(AccountError::LimitReached);
+        }
         let mut ids = BTreeSet::new();
         for account in &mut self.0 {
-            if !valid_id(&account.id) || !ids.insert(account.id.clone()) { return Err(AccountError::DuplicateId); }
+            if !valid_id(&account.id) || !ids.insert(account.id.clone()) {
+                return Err(AccountError::DuplicateId);
+            }
             account.normalize();
-            if account.name.is_empty() || account.username.is_empty() { return Err(AccountError::InvalidAccount); }
+            if account.name.is_empty() || account.username.is_empty() {
+                return Err(AccountError::InvalidAccount);
+            }
         }
         Ok(())
     }
 }
 
 fn valid_id(value: &str) -> bool {
-    value.len() <= 80 && value.strip_prefix("account_").is_some_and(|suffix| {
-        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    })
+    value.len() <= 80
+        && value.strip_prefix("account_").is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
 }
 
 fn clean_text(value: &str) -> String {
-    value.chars().filter(|character| !character.is_control()).take(MAX_ACCOUNT_TEXT)
-        .collect::<String>().trim().to_owned()
+    value
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(MAX_ACCOUNT_TEXT)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -111,10 +163,21 @@ mod tests {
     #[test]
     fn accounts_require_unique_stable_ids_and_nonempty_identity_fields() {
         let mut accounts = AccountStore::default();
-        accounts.add(Account::new("account_main", "Primary", "user@example.test")).unwrap();
-        assert_eq!(accounts.add(Account::new("account_main", "Other", "other@example.test")), Err(AccountError::DuplicateId));
-        assert_eq!(accounts.add(Account::new("../escape", "Bad", "user@example.test")), Err(AccountError::InvalidId));
-        assert_eq!(accounts.add(Account::new("account_empty", "", "user@example.test")), Err(AccountError::InvalidAccount));
+        accounts
+            .add(Account::new("account_main", "Primary", "user@example.test"))
+            .unwrap();
+        assert_eq!(
+            accounts.add(Account::new("account_main", "Other", "other@example.test")),
+            Err(AccountError::DuplicateId)
+        );
+        assert_eq!(
+            accounts.add(Account::new("../escape", "Bad", "user@example.test")),
+            Err(AccountError::InvalidId)
+        );
+        assert_eq!(
+            accounts.add(Account::new("account_empty", "", "user@example.test")),
+            Err(AccountError::InvalidAccount)
+        );
     }
 
     #[test]
@@ -131,13 +194,18 @@ mod tests {
     #[test]
     fn updates_and_deletes_are_explicit_and_report_missing_ids() {
         let mut accounts = AccountStore::default();
-        accounts.add(Account::new("account_main", "Primary", "user@example.test")).unwrap();
+        accounts
+            .add(Account::new("account_main", "Primary", "user@example.test"))
+            .unwrap();
         let mut edited = Account::new("account_main", "Work", "work@example.test");
         edited.has_password = true;
         edited.encrypted_password = Some("cipher".into());
         accounts.update(edited).unwrap();
         assert_eq!(accounts.as_slice()[0].name, "Work");
-        assert_eq!(accounts.remove("account_main").unwrap().username, "work@example.test");
+        assert_eq!(
+            accounts.remove("account_main").unwrap().username,
+            "work@example.test"
+        );
         assert_eq!(accounts.remove("missing"), Err(AccountError::NotFound));
     }
 }

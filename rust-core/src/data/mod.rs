@@ -4,6 +4,6 @@ pub mod backup;
 pub mod library;
 pub use crate::accounts::{Account, AccountError, AccountStore};
 pub use crate::library::{
-    Bookmark, BookmarkStore, BrowserLibrary, DownloadRecord, DownloadStatus,
-    DownloadStore, HistoryEntry, HistoryStore, LibraryError,
+    Bookmark, BookmarkStore, BrowserLibrary, DownloadRecord, DownloadStatus, DownloadStore,
+    HistoryEntry, HistoryStore, LibraryError,
 };

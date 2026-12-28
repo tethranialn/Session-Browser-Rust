@@ -3,11 +3,18 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Theme { Dark, Light, System }
+pub enum Theme {
+    Dark,
+    Light,
+    System,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PanelPosition { Top, Bottom }
+pub enum PanelPosition {
+    Top,
+    Bottom,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,15 +50,32 @@ pub struct BrowserSettings {
 impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark, zoom: 1.0, language: "ru".into(), accent_color: "#8999f7".into(),
-            auto_suspend_enabled: false, auto_suspend_minutes: 30, panel_position: PanelPosition::Top,
-            hide_panel_on_startup: false, sidebar_enabled: true, player_enabled: true,
-            widgets_enabled: true, bookmarks_bar_enabled: true, show_clock: true,
-            show_clock_seconds: false, show_battery: false, check_updates_on_start: true,
-            keep_signed_in: true, remember_tile_positions: true, open_start_page_on_startup: true,
-            weather_city: String::new(), side_panel_width: 380, split_ratio: 0.5,
-            group_name_max_length: 24, tab_name_max_length: 26,
-            hidden_widgets: Vec::new(), hidden_buttons: Vec::new(),
+            theme: Theme::Dark,
+            zoom: 1.0,
+            language: "ru".into(),
+            accent_color: "#8999f7".into(),
+            auto_suspend_enabled: false,
+            auto_suspend_minutes: 30,
+            panel_position: PanelPosition::Top,
+            hide_panel_on_startup: false,
+            sidebar_enabled: true,
+            player_enabled: true,
+            widgets_enabled: true,
+            bookmarks_bar_enabled: true,
+            show_clock: true,
+            show_clock_seconds: false,
+            show_battery: false,
+            check_updates_on_start: true,
+            keep_signed_in: true,
+            remember_tile_positions: true,
+            open_start_page_on_startup: true,
+            weather_city: String::new(),
+            side_panel_width: 380,
+            split_ratio: 0.5,
+            group_name_max_length: 24,
+            tab_name_max_length: 26,
+            hidden_widgets: Vec::new(),
+            hidden_buttons: Vec::new(),
         }
     }
 }
@@ -59,16 +83,24 @@ impl Default for BrowserSettings {
 impl BrowserSettings {
     /// Clamp persisted values to safe UI ranges and discard malformed strings.
     pub fn normalize(&mut self) {
-        if !self.zoom.is_finite() { self.zoom = 1.0; }
+        if !self.zoom.is_finite() {
+            self.zoom = 1.0;
+        }
         self.zoom = self.zoom.clamp(0.5, 3.0);
-        if !self.split_ratio.is_finite() { self.split_ratio = 0.5; }
+        if !self.split_ratio.is_finite() {
+            self.split_ratio = 0.5;
+        }
         self.split_ratio = self.split_ratio.clamp(0.2, 0.8);
         self.auto_suspend_minutes = self.auto_suspend_minutes.clamp(5, 240);
         self.side_panel_width = self.side_panel_width.clamp(220, 720);
         self.group_name_max_length = self.group_name_max_length.clamp(8, 48);
         self.tab_name_max_length = self.tab_name_max_length.clamp(8, 48);
-        if !matches!(self.language.as_str(), "ru" | "en") { self.language = "ru".into(); }
-        if !is_hex_color(&self.accent_color) { self.accent_color = Self::default().accent_color; }
+        if !matches!(self.language.as_str(), "ru" | "en") {
+            self.language = "ru".into();
+        }
+        if !is_hex_color(&self.accent_color) {
+            self.accent_color = Self::default().accent_color;
+        }
         self.weather_city = clean_text(&self.weather_city, 80);
         self.hidden_widgets = normalize_unique_names(&self.hidden_widgets, 64);
         self.hidden_buttons = normalize_unique_names(&self.hidden_buttons, 64);
@@ -76,20 +108,35 @@ impl BrowserSettings {
 }
 
 fn clean_text(value: &str, max_chars: usize) -> String {
-    value.chars().filter(|character| !character.is_control()).take(max_chars)
-        .collect::<String>().trim().to_owned()
+    value
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 fn normalize_unique_names(values: &[String], max_items: usize) -> Vec<String> {
     let mut seen = BTreeSet::new();
-    values.iter().filter_map(|value| {
-        let value = clean_text(value, 48);
-        if value.is_empty() || !seen.insert(value.clone()) { None } else { Some(value) }
-    }).take(max_items).collect()
+    values
+        .iter()
+        .filter_map(|value| {
+            let value = clean_text(value, 48);
+            if value.is_empty() || !seen.insert(value.clone()) {
+                None
+            } else {
+                Some(value)
+            }
+        })
+        .take(max_items)
+        .collect()
 }
 
 fn is_hex_color(value: &str) -> bool {
-    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
@@ -108,9 +155,14 @@ mod tests {
     #[test]
     fn normalization_clamps_untrusted_persisted_values() {
         let mut settings = BrowserSettings {
-            zoom: f32::NAN, split_ratio: 7.0, auto_suspend_minutes: 0,
-            side_panel_width: u16::MAX, group_name_max_length: 2, tab_name_max_length: 255,
-            language: "xx".into(), accent_color: "url(javascript:alert(1))".into(),
+            zoom: f32::NAN,
+            split_ratio: 7.0,
+            auto_suspend_minutes: 0,
+            side_panel_width: u16::MAX,
+            group_name_max_length: 2,
+            tab_name_max_length: 255,
+            language: "xx".into(),
+            accent_color: "url(javascript:alert(1))".into(),
             ..Default::default()
         };
         settings.normalize();
@@ -127,7 +179,12 @@ mod tests {
     #[test]
     fn normalization_removes_duplicates_and_control_characters() {
         let mut settings = BrowserSettings {
-            hidden_widgets: vec!["clock".into(), "clock".into(), "\nweather".into(), "".into()],
+            hidden_widgets: vec![
+                "clock".into(),
+                "clock".into(),
+                "\nweather".into(),
+                "".into(),
+            ],
             ..Default::default()
         };
         settings.normalize();
@@ -136,7 +193,8 @@ mod tests {
 
     #[test]
     fn partial_legacy_settings_load_with_defaults() {
-        let value: BrowserSettings = serde_json::from_str(r#"{"theme":"light","zoom":1.2}"#).unwrap();
+        let value: BrowserSettings =
+            serde_json::from_str(r#"{"theme":"light","zoom":1.2}"#).unwrap();
         assert_eq!(value.theme, Theme::Light);
         assert_eq!(value.zoom, 1.2);
         assert!(value.sidebar_enabled);

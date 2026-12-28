@@ -43,29 +43,60 @@ pub struct BackupPackage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackupError {
-    InvalidFormat, UnsupportedVersion, InvalidPassword, InvalidPath,
-    InvalidPartition, FileTooLarge, ArchiveTooLarge, CryptoFailure, InvalidPayload,
+    InvalidFormat,
+    UnsupportedVersion,
+    InvalidPassword,
+    InvalidPath,
+    InvalidPartition,
+    FileTooLarge,
+    ArchiveTooLarge,
+    CryptoFailure,
+    InvalidPayload,
 }
 
 impl BackupPackage {
     pub fn validate(&self) -> Result<(), BackupError> {
-        if self.manifest.schema_version != BACKUP_SCHEMA_VERSION { return Err(BackupError::UnsupportedVersion); }
-        if self.state_json.is_empty() || self.state_json.len() > 32 * 1024 * 1024 { return Err(BackupError::InvalidPayload); }
-        if self.accounts_json.as_ref().is_some_and(|data| data.len() > 32 * 1024 * 1024) {
+        if self.manifest.schema_version != BACKUP_SCHEMA_VERSION {
+            return Err(BackupError::UnsupportedVersion);
+        }
+        if self.state_json.is_empty() || self.state_json.len() > 32 * 1024 * 1024 {
+            return Err(BackupError::InvalidPayload);
+        }
+        if self
+            .accounts_json
+            .as_ref()
+            .is_some_and(|data| data.len() > 32 * 1024 * 1024)
+        {
             return Err(BackupError::ArchiveTooLarge);
         }
-        if !self.manifest.includes_accounts && self.accounts_json.is_some() { return Err(BackupError::InvalidPayload); }
-        if !self.manifest.includes_profiles && !self.profile_files.is_empty() { return Err(BackupError::InvalidPayload); }
+        if !self.manifest.includes_accounts && self.accounts_json.is_some() {
+            return Err(BackupError::InvalidPayload);
+        }
+        if !self.manifest.includes_profiles && !self.profile_files.is_empty() {
+            return Err(BackupError::InvalidPayload);
+        }
 
         let mut total = self.state_json.len() + self.accounts_json.as_ref().map_or(0, Vec::len);
         let mut paths = std::collections::BTreeSet::new();
         for file in &self.profile_files {
-            if !valid_partition_name(&file.partition_name) { return Err(BackupError::InvalidPartition); }
-            if !is_safe_relative_path(&file.relative_path) { return Err(BackupError::InvalidPath); }
-            if file.data.len() > MAX_PROFILE_FILE_BYTES { return Err(BackupError::FileTooLarge); }
-            if !paths.insert((file.partition_name.as_str(), file.relative_path.as_str())) { return Err(BackupError::InvalidPath); }
-            total = total.checked_add(file.data.len()).ok_or(BackupError::ArchiveTooLarge)?;
-            if total > MAX_BACKUP_BYTES { return Err(BackupError::ArchiveTooLarge); }
+            if !valid_partition_name(&file.partition_name) {
+                return Err(BackupError::InvalidPartition);
+            }
+            if !is_safe_relative_path(&file.relative_path) {
+                return Err(BackupError::InvalidPath);
+            }
+            if file.data.len() > MAX_PROFILE_FILE_BYTES {
+                return Err(BackupError::FileTooLarge);
+            }
+            if !paths.insert((file.partition_name.as_str(), file.relative_path.as_str())) {
+                return Err(BackupError::InvalidPath);
+            }
+            total = total
+                .checked_add(file.data.len())
+                .ok_or(BackupError::ArchiveTooLarge)?;
+            if total > MAX_BACKUP_BYTES {
+                return Err(BackupError::ArchiveTooLarge);
+            }
         }
         Ok(())
     }
@@ -76,26 +107,45 @@ impl BackupPackage {
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, BackupError> {
-        if bytes.len() > MAX_BACKUP_BYTES { return Err(BackupError::ArchiveTooLarge); }
-        let package: Self = serde_json::from_slice(bytes).map_err(|_| BackupError::InvalidFormat)?;
+        if bytes.len() > MAX_BACKUP_BYTES {
+            return Err(BackupError::ArchiveTooLarge);
+        }
+        let package: Self =
+            serde_json::from_slice(bytes).map_err(|_| BackupError::InvalidFormat)?;
         package.validate()?;
         Ok(package)
     }
 }
 
 pub fn is_safe_relative_path(value: &str) -> bool {
-    if value.is_empty() || value.len() > 1024 || value.contains('\0') || value.contains('\\')
-        || value.starts_with('/') || value.starts_with('~') || value.contains(':') {
+    if value.is_empty()
+        || value.len() > 1024
+        || value.contains('\0')
+        || value.contains('\\')
+        || value.starts_with('/')
+        || value.starts_with('~')
+        || value.contains(':')
+    {
         return false;
     }
-    if value.split('/').any(|part| part.is_empty() || part == "." || part == "..") { return false; }
-    Path::new(value).components().all(|component| matches!(component, Component::Normal(_)))
+    if value
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return false;
+    }
+    Path::new(value)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
 }
 
 fn valid_partition_name(value: &str) -> bool {
     ["psb_tab_", "psb_group_"].iter().any(|prefix| {
         value.strip_prefix(prefix).is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
     })
 }
@@ -103,17 +153,24 @@ fn valid_partition_name(value: &str) -> bool {
 /// Encrypt bytes using scrypt-derived AES-256-GCM. The envelope contains the
 /// format marker, random salt, nonce and authenticated ciphertext.
 pub fn encrypt_backup(plaintext: &[u8], password: &str) -> Result<Vec<u8>, BackupError> {
-    if password.len() < 8 || password.len() > 1024 { return Err(BackupError::InvalidPassword); }
-    if plaintext.len() > MAX_BACKUP_BYTES { return Err(BackupError::ArchiveTooLarge); }
+    if password.len() < 8 || password.len() > 1024 {
+        return Err(BackupError::InvalidPassword);
+    }
+    if plaintext.len() > MAX_BACKUP_BYTES {
+        return Err(BackupError::ArchiveTooLarge);
+    }
     let mut salt = [0u8; SALT_BYTES];
     let mut nonce = [0u8; NONCE_BYTES];
     OsRng.fill_bytes(&mut salt);
     OsRng.fill_bytes(&mut nonce);
     let params = Params::new(KDF_LOG_N, 8, 1, 32).map_err(|_| BackupError::CryptoFailure)?;
     let mut key = [0u8; 32];
-    scrypt(password.as_bytes(), &salt, &params, &mut key).map_err(|_| BackupError::CryptoFailure)?;
+    scrypt(password.as_bytes(), &salt, &params, &mut key)
+        .map_err(|_| BackupError::CryptoFailure)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| BackupError::CryptoFailure)?;
-    let encrypted = cipher.encrypt(Nonce::from_slice(&nonce), plaintext).map_err(|_| BackupError::CryptoFailure)?;
+    let encrypted = cipher
+        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .map_err(|_| BackupError::CryptoFailure)?;
     key.fill(0);
 
     let mut envelope = Vec::with_capacity(MAGIC.len() + SALT_BYTES + NONCE_BYTES + encrypted.len());
@@ -126,10 +183,15 @@ pub fn encrypt_backup(plaintext: &[u8], password: &str) -> Result<Vec<u8>, Backu
 
 pub fn decrypt_backup(envelope: &[u8], password: &str) -> Result<Vec<u8>, BackupError> {
     let header = MAGIC.len() + SALT_BYTES + NONCE_BYTES;
-    if envelope.len() < header + 16 || envelope.len() > MAX_BACKUP_BYTES + header + 16 || !envelope.starts_with(MAGIC) {
+    if envelope.len() < header + 16
+        || envelope.len() > MAX_BACKUP_BYTES + header + 16
+        || !envelope.starts_with(MAGIC)
+    {
         return Err(BackupError::InvalidFormat);
     }
-    if password.len() < 8 || password.len() > 1024 { return Err(BackupError::InvalidPassword); }
+    if password.len() < 8 || password.len() > 1024 {
+        return Err(BackupError::InvalidPassword);
+    }
     let salt = &envelope[MAGIC.len()..MAGIC.len() + SALT_BYTES];
     let nonce = &envelope[MAGIC.len() + SALT_BYTES..header];
     let ciphertext = &envelope[header..];
@@ -137,9 +199,13 @@ pub fn decrypt_backup(envelope: &[u8], password: &str) -> Result<Vec<u8>, Backup
     let mut key = [0u8; 32];
     scrypt(password.as_bytes(), salt, &params, &mut key).map_err(|_| BackupError::CryptoFailure)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| BackupError::CryptoFailure)?;
-    let plaintext = cipher.decrypt(Nonce::from_slice(nonce), ciphertext).map_err(|_| BackupError::InvalidPassword)?;
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| BackupError::InvalidPassword)?;
     key.fill(0);
-    if plaintext.len() > MAX_BACKUP_BYTES { return Err(BackupError::ArchiveTooLarge); }
+    if plaintext.len() > MAX_BACKUP_BYTES {
+        return Err(BackupError::ArchiveTooLarge);
+    }
     Ok(plaintext)
 }
 
@@ -161,9 +227,19 @@ mod tests {
     #[test]
     fn profile_backup_rejects_anonymous_and_invalid_partition_names() {
         let package = BackupPackage {
-            manifest: BackupManifest { schema_version: 1, created_at_unix_ms: 1, includes_profiles: true, includes_accounts: false },
-            state_json: b"{}".to_vec(), accounts_json: None,
-            profile_files: vec![ProfileFile { partition_name: "psb_anon_tab_secret".into(), relative_path: "Cookies".into(), data: vec![1] }],
+            manifest: BackupManifest {
+                schema_version: 1,
+                created_at_unix_ms: 1,
+                includes_profiles: true,
+                includes_accounts: false,
+            },
+            state_json: b"{}".to_vec(),
+            accounts_json: None,
+            profile_files: vec![ProfileFile {
+                partition_name: "psb_anon_tab_secret".into(),
+                relative_path: "Cookies".into(),
+                data: vec![1],
+            }],
         };
         assert_eq!(package.validate(), Err(BackupError::InvalidPartition));
     }
@@ -172,20 +248,39 @@ mod tests {
     fn password_envelope_round_trips_and_rejects_wrong_password_or_modified_data() {
         let encrypted = encrypt_backup(b"session backup", "long-passphrase").unwrap();
         assert!(encrypted.starts_with(MAGIC));
-        assert_eq!(decrypt_backup(&encrypted, "long-passphrase").unwrap(), b"session backup");
-        assert_eq!(decrypt_backup(&encrypted, "wrong-password"), Err(BackupError::InvalidPassword));
+        assert_eq!(
+            decrypt_backup(&encrypted, "long-passphrase").unwrap(),
+            b"session backup"
+        );
+        assert_eq!(
+            decrypt_backup(&encrypted, "wrong-password"),
+            Err(BackupError::InvalidPassword)
+        );
         let mut modified = encrypted;
         let last = modified.len() - 1;
         modified[last] ^= 0x40;
-        assert_eq!(decrypt_backup(&modified, "long-passphrase"), Err(BackupError::InvalidPassword));
+        assert_eq!(
+            decrypt_backup(&modified, "long-passphrase"),
+            Err(BackupError::InvalidPassword)
+        );
     }
 
     #[test]
     fn package_round_trip_validates_sections_and_paths() {
         let package = BackupPackage {
-            manifest: BackupManifest { schema_version: 1, created_at_unix_ms: 10, includes_profiles: true, includes_accounts: true },
-            state_json: b"{\"schema_version\":1}".to_vec(), accounts_json: Some(b"[]".to_vec()),
-            profile_files: vec![ProfileFile { partition_name: "psb_group_main".into(), relative_path: "Cookies".into(), data: vec![1, 2, 3] }],
+            manifest: BackupManifest {
+                schema_version: 1,
+                created_at_unix_ms: 10,
+                includes_profiles: true,
+                includes_accounts: true,
+            },
+            state_json: b"{\"schema_version\":1}".to_vec(),
+            accounts_json: Some(b"[]".to_vec()),
+            profile_files: vec![ProfileFile {
+                partition_name: "psb_group_main".into(),
+                relative_path: "Cookies".into(),
+                data: vec![1, 2, 3],
+            }],
         };
         let json = package.to_json().unwrap();
         assert_eq!(BackupPackage::from_json(&json).unwrap(), package);

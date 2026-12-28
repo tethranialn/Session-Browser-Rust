@@ -2,6 +2,6 @@
 pub mod commands;
 pub mod layout;
 pub use crate::workspace::{
-    BrowserWorkspace, WorkspaceError, WorkspaceGroup, WorkspaceSnapshot, WorkspaceTab,
-    WorkspaceGroupSnapshot, WorkspaceTabSnapshot, WORKSPACE_SNAPSHOT_VERSION,
+    BrowserWorkspace, WorkspaceError, WorkspaceGroup, WorkspaceGroupSnapshot, WorkspaceSnapshot,
+    WorkspaceTab, WorkspaceTabSnapshot, WORKSPACE_SNAPSHOT_VERSION,
 };
