@@ -53,12 +53,6 @@ impl LayoutOptions {
         };
         let content_width = (width - sidebar_width).max(0.0);
         let left_width = (content_width * split).clamp(0.0, content_width);
-        let main_view = Rect {
-            x: 0.0,
-            y: content_y,
-            width: content_width,
-            height: content_height,
-        };
         let sidebar = self.sidebar_enabled.then_some(Rect {
             x: content_width,
             y: content_y,
