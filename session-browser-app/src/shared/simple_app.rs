@@ -101,17 +101,13 @@ wrap_app! {
 
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(SimpleBrowserProcessHandler::new(
-                RefCell::new(None),
-                RefCell::new(None),
-            ))
+            Some(SimpleBrowserProcessHandler::new(RefCell::new(None)))
         }
     }
 }
 
 wrap_browser_process_handler! {
     struct SimpleBrowserProcessHandler {
-        client: RefCell<Option<Client>>,
         session_context: RefCell<Option<SessionContext>>,
     }
 
@@ -129,37 +125,32 @@ wrap_browser_process_handler! {
                 RuntimeStyle::DEFAULT
             };
 
-            // Create the initial workspace and its profile-backed CEF request
-            // context. The same context will be reused by tabs that share its
-            // logical profile identity.
-            let mut session_context = self.session_context.borrow_mut();
-            if session_context.is_none() {
-                *session_context = Some(
-                    SessionContext::new()
-                        .expect("Failed to initialize the Session Browser workspace"),
-                );
-            }
+            // Create the initial workspace and profile-backed CEF request
+            // context. Clone the CEF wrapper so the workspace borrow can end
+            // before the per-tab client is created.
+            let mut request_context = {
+                let mut session_context = self.session_context.borrow_mut();
+                if session_context.is_none() {
+                    *session_context = Some(
+                        SessionContext::new()
+                            .expect("Failed to initialize the Session Browser workspace"),
+                    );
+                }
 
-            let session_context_ref = session_context
-                .as_ref()
-                .expect("Session Browser workspace is unavailable");
-            let navigation_policy = session_context_ref
-                .navigation_policy("tab_main")
-                .expect("Failed to resolve initial tab navigation policy");
+                session_context
+                    .as_mut()
+                    .expect("Session Browser workspace is unavailable")
+                    .context_for_tab("tab_main")
+                    .expect("Failed to create the initial CEF request context")
+                    .clone()
+            };
 
-            let request_context = session_context
-                .as_mut()
-                .expect("Session Browser workspace is unavailable")
-                .context_for_tab("tab_main")
-                .expect("Failed to create the initial CEF request context");
-
-            // The request handler enforces the owning group's navigation policy
-            // before CEF commits a top-level navigation.
-            {
-                let mut client = self.client.borrow_mut();
-                let handler = SimpleHandler::new(use_alloy_style);
-                *client = Some(SimpleHandlerClient::new(handler, navigation_policy));
-            }
+            // One shared browser lifecycle handler can serve multiple browser
+            // clients; each client receives its own tab/group navigation policy.
+            let _handler = SimpleHandler::new(use_alloy_style);
+            let mut client = self
+                .client_for_tab("tab_main")
+                .expect("Failed to create the initial CEF client");
 
             // Specify CEF browser settings here.
             let settings = BrowserSettings::default();
@@ -183,10 +174,9 @@ wrap_browser_process_handler! {
             // create the browser using the native platform framework.
             if use_views {
                 // Create the BrowserView.
-                let mut client = self.default_client();
                 let mut delegate = SimpleBrowserViewDelegate::new(runtime_style);
                 let browser_view = browser_view_create(
-                    client.as_mut(),
+                    Some(&mut client),
                     Some(&url),
                     Some(&settings),
                     None,
@@ -225,10 +215,9 @@ wrap_browser_process_handler! {
                 #[cfg(target_os = "windows")]
                 let window_info = window_info.set_as_popup(Default::default(), "cefsimple");
 
-                let mut client = self.default_client();
                 browser_host_create_browser(
                     Some(&window_info),
-                    client.as_mut(),
+                    Some(&mut client),
                     Some(&url),
                     Some(&settings),
                     None,
@@ -237,8 +226,15 @@ wrap_browser_process_handler! {
             }
         }
 
-        fn default_client(&self) -> Option<Client> {
-            self.client.borrow().clone()
+        fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
+            let navigation_policy = self
+                .session_context
+                .borrow()
+                .as_ref()?
+                .navigation_policy(tab_id)
+                .ok()?;
+            let handler = SimpleHandler::instance()?;
+            Some(SimpleHandlerClient::new(handler, navigation_policy))
         }
     }
 }
