@@ -28,11 +28,7 @@ fn sync_parent(path: &Path) {
     }
 }
 
-fn atomic_write_bytes_inner(
-    path: &Path,
-    bytes: &[u8],
-    rotate_backup: bool,
-) -> io::Result<()> {
+fn atomic_write_bytes_inner(path: &Path, bytes: &[u8], rotate_backup: bool) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let timestamp = SystemTime::now()
@@ -105,10 +101,7 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()>
 
 /// Atomically promote a validated backup to the primary file without replacing
 /// the known-good backup with a corrupt primary file.
-pub fn atomic_write_json_preserving_backup<T: Serialize>(
-    path: &Path,
-    value: &T,
-) -> io::Result<()> {
+pub fn atomic_write_json_preserving_backup<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     atomic_write_bytes_inner(path, &bytes, false)
 }
@@ -160,14 +153,19 @@ mod tests {
     }
 
     fn state(name: &str) -> State {
-        State { tabs: vec![name.to_owned()] }
+        State {
+            tabs: vec![name.to_owned()],
+        }
     }
 
     fn temp_dir() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "session-browser-persistence-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir_all(&path).unwrap();
         path
