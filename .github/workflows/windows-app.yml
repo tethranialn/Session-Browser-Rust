@@ -29,7 +29,7 @@ jobs:
         id: cache-cef
         uses: actions/cache@v6.1.0
         with:
-          path: ${{ env.USERPROFILE }}/.local/share/cef
+          path: .cef
           key: cef-windows-x86_64-158.1.1
 
       - name: Install CEF runtime
@@ -38,14 +38,14 @@ jobs:
         run: |
           cargo install export-cef-dir --version "158.1.1+158.0.7" --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $cefPath = Join-Path $env:USERPROFILE ".local/share/cef"
+          $cefPath = Join-Path $env:GITHUB_WORKSPACE ".cef"
           export-cef-dir --force $cefPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set CEF environment
         shell: pwsh
         run: |
-          $cefPath = Join-Path $env:USERPROFILE ".local/share/cef"
+          $cefPath = Join-Path $env:GITHUB_WORKSPACE ".cef"
           "CEF_PATH=$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PATH=$env:PATH;$cefPath" | Out-File -FilePath $env:GITHUB_ENV -Append
 
