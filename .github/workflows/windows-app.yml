@@ -25,15 +25,15 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Cache CEF binaries
+      - name: Restore CEF cache
         id: cache-cef
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .cef
           key: cef-windows-x86_64-158.1.1
-          save-always: true
 
       - name: Install CEF runtime
+        id: install-cef
         if: steps.cache-cef.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
@@ -42,6 +42,13 @@ jobs:
           $cefPath = Join-Path $env:GITHUB_WORKSPACE ".cef"
           export-cef-dir --force $cefPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save CEF cache
+        if: always() && steps.cache-cef.outputs.cache-hit != 'true' && steps.install-cef.outcome == 'success'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .cef
+          key: cef-windows-x86_64-158.1.1
 
       - name: Set CEF environment
         shell: pwsh
