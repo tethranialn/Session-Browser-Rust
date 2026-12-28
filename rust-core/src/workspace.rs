@@ -311,7 +311,7 @@ impl BrowserWorkspace {
         url: Option<String>,
         title: impl Into<String>,
     ) -> Result<(), WorkspaceError> {
-        let (_, tab) = self.find_tab_mut(tab_id).ok_or(WorkspaceError::TabNotFound)?;
+        let tab = self.find_tab_mut(tab_id).ok_or(WorkspaceError::TabNotFound)?;
         tab.url = url;
         tab.title = title.into();
         Ok(())
@@ -380,13 +380,12 @@ impl BrowserWorkspace {
             .collect()
     }
 
-    fn find_tab_mut(&mut self, tab_id: &str) -> Option<(&mut WorkspaceGroup, &mut WorkspaceTab)> {
+    fn find_tab_mut(&mut self, tab_id: &str) -> Option<&mut WorkspaceTab> {
         self.groups.iter_mut().find_map(|group| {
             group
                 .tabs
                 .iter_mut()
                 .find(|tab| tab.identity.id == tab_id)
-                .map(|tab| (group, tab))
         })
     }
 
