@@ -1,5 +1,6 @@
 //! Tab and group domain APIs.
 pub mod commands;
+pub mod context_menu;
 pub mod groups;
 pub mod layout;
 pub mod snapshot;

@@ -1,4 +1,10 @@
-//! Browser profiles, cookies, and site permission state.
+//! Browser profiles, cookies, permission rules, and identity mapping.
 pub mod cookies;
 pub mod partitions;
-pub use crate::permissions::{PermissionDecision, PermissionName, PermissionStore};
+pub mod permissions;
+
+pub use partitions::{
+    persistable_tab_ids, persistent_permission_session_keys, profile_for_tab,
+    IdentityError, ProfileIdentity,
+};
+pub use permissions::{PermissionDecision, PermissionName, PermissionStore};
