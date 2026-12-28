@@ -59,20 +59,10 @@ jobs:
         working-directory: session-browser-app
         run: cargo generate-lockfile
 
-      - name: Commit generated lockfile when needed
+      - name: Record source commit
         shell: pwsh
         run: |
-          git add session-browser-app/Cargo.lock
-          if (git diff --cached --quiet) {
-            "RELEASE_COMMIT_SHA=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_ENV -Append
-            exit 0
-          }
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "build: persist application Cargo lockfile [skip ci]"
-          git push origin HEAD:main
-          "RELEASE_COMMIT_SHA=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RELEASE_COMMIT_SHA=$env:GITHUB_SHA" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Set build version
         shell: pwsh
