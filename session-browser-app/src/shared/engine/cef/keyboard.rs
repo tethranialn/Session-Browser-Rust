@@ -43,6 +43,7 @@ enum BrowserShortcut {
     ViewSource,
     NewWindow,
     NewPrivateWindow,
+    StopLoading,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -67,6 +68,9 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         189 | 109 if primary => Some(BrowserShortcut::ZoomOut), // Minus / numpad -
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
         78 if primary && shift => Some(BrowserShortcut::NewPrivateWindow), // Ctrl+Shift+N
+        27 if event.modifiers & (MODIFIER_PRIMARY | MODIFIER_ALT | MODIFIER_SHIFT) == 0 => {
+            Some(BrowserShortcut::StopLoading)
+        } // Escape
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
@@ -246,6 +250,7 @@ wrap_input_handler! {
                         anonymous,
                     );
                 }
+                BrowserShortcut::StopLoading => browser.stop_load(),
                 BrowserShortcut::Home => {
                     if let Some(frame) = browser.main_frame() {
                         let url = CefString::from(self.start_page_url.as_str());
@@ -419,6 +424,14 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(78, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::NewPrivateWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(27, 0)),
+            Some(BrowserShortcut::StopLoading)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(27, MODIFIER_PRIMARY)),
+            None
         );
         assert_eq!(
             classify_shortcut(&key_event(36, MODIFIER_ALT)),
