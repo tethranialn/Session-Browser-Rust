@@ -35,7 +35,7 @@ fn next_bookmark_id() -> String {
     format!("bookmark_{timestamp:x}_{sequence:x}")
 }
 
-fn allowed_download_url(
+fn allowed_group_url(
     session_context: &Arc<Mutex<Option<SessionContext>>>,
     tab_id: &str,
     raw_url: &str,
@@ -123,7 +123,7 @@ wrap_context_menu_handler! {
                 model.add_separator();
                 model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
-                let allowed = if allowed_download_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
+                let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
                 model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
                 model.set_enabled(MENU_DOWNLOAD_LINK, allowed);
             }
@@ -199,7 +199,7 @@ wrap_context_menu_handler! {
                         return 1;
                     };
                     let url = CefString::from(&params.link_url()).to_string();
-                    if !allowed_download_url(&self.session_context, &self.tab_id, &url) {
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
                         return 1;
                     }
                     let anonymous = self
@@ -229,7 +229,7 @@ wrap_context_menu_handler! {
                     };
                     let url = CefString::from(&params.link_url());
                     let raw_url = url.to_string();
-                    if allowed_download_url(&self.session_context, &self.tab_id, &raw_url) {
+                    if allowed_group_url(&self.session_context, &self.tab_id, &raw_url) {
                         if let Some(host) = browser.host() {
                             host.start_download(Some(url));
                         }
@@ -245,7 +245,7 @@ wrap_context_menu_handler! {
                     };
                     let selection = CefString::from(&params.selection_text()).to_string();
                     let search = search_url(selection.trim());
-                    if allowed_download_url(&self.session_context, &self.tab_id, &search) {
+                    if allowed_group_url(&self.session_context, &self.tab_id, &search) {
                         if let Some(frame) = browser.main_frame() {
                             let url = CefString::from(search.as_str());
                             frame.load_url(Some(&url));

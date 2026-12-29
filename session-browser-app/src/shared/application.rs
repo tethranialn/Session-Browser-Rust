@@ -349,10 +349,6 @@ pub(super) fn open_new_browser_window_at_url(
             }
         };
         let initial_url = if let Some(url) = initial_url {
-            if let Err(error) = session_browser_core::core::security::parse_web_url(&url) {
-                eprintln!("Cannot open unsupported new-window destination: {error}");
-                return;
-            }
             let parsed = match session_browser_core::core::security::parse_web_url(&url) {
                 Ok(parsed) => parsed,
                 Err(error) => {
