@@ -10,8 +10,11 @@ use std::{
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
@@ -21,6 +24,7 @@ const PROGRESS_SAVE_BYTES: u64 = 1024 * 1024;
 struct DownloadReservation {
     path: PathBuf,
     marker: PathBuf,
+    record_id: String,
 }
 
 #[derive(Default)]
@@ -61,7 +65,8 @@ wrap_download_handler! {
                 .map(CefString::to_string)
                 .unwrap_or_default();
 
-            let reservation = match reserve_download_target(&suggested_name) {
+            let record_id = download_record_id(id);
+            let reservation = match reserve_download_target(&suggested_name, record_id) {
                 Ok(reservation) => reservation,
                 Err(error) => {
                     // CEF cancels this download when its continuation is not executed.
@@ -82,7 +87,7 @@ wrap_download_handler! {
             }
 
             self.persist_record(DownloadRecord {
-                id: download_record_id(id),
+                id: reservation.record_id.clone(),
                 url,
                 file_name: file_name(&reservation.path),
                 received_bytes: 0,
@@ -117,7 +122,7 @@ wrap_download_handler! {
             };
             let terminal = status != DownloadStatus::InProgress;
 
-            let (name, should_persist, reservation) = {
+            let (name, record_id, should_persist, reservation) = {
                 let Ok(mut state) = self.state.lock() else {
                     return;
                 };
@@ -149,7 +154,11 @@ wrap_download_handler! {
                         let suggested = CefString::from(&item.suggested_file_name()).to_string();
                         sanitize_download_file_name(&suggested)
                     });
-                (name, should_persist, reservation)
+                let record_id = reservation
+                    .as_ref()
+                    .map(|entry| entry.record_id.clone())
+                    .unwrap_or_else(|| download_record_id(id));
+                (name, record_id, should_persist, reservation)
             };
 
             if let Some(reservation) = reservation.filter(|_| terminal) {
@@ -158,7 +167,7 @@ wrap_download_handler! {
 
             if should_persist {
                 self.persist_record(DownloadRecord {
-                    id: download_record_id(id),
+                    id: record_id,
                     url,
                     file_name: name,
                     received_bytes,
@@ -178,7 +187,10 @@ impl SessionDownloadHandler {
     }
 }
 
-fn reserve_download_target(suggested_name: &str) -> io::Result<DownloadReservation> {
+fn reserve_download_target(
+    suggested_name: &str,
+    record_id: String,
+) -> io::Result<DownloadReservation> {
     let directory = application_data_dir()?.join("Downloads");
     fs::create_dir_all(&directory)?;
     let safe_name = sanitize_download_file_name(suggested_name);
@@ -206,7 +218,11 @@ fn reserve_download_target(suggested_name: &str) -> io::Result<DownloadReservati
                     let _ = fs::remove_file(&marker);
                     continue;
                 }
-                return Ok(DownloadReservation { path, marker });
+                return Ok(DownloadReservation {
+                    path,
+                    marker,
+                    record_id,
+                });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -236,10 +252,32 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| "download".to_owned())
 }
 
+static NEXT_DOWNLOAD_RECORD_ID: AtomicU64 = AtomicU64::new(0);
+
 fn download_record_id(id: u32) -> String {
-    format!("cef_{id}")
+    // CEF IDs can be reused after a browser restart. Include a high-resolution
+    // timestamp and process-local sequence so old library entries are not
+    // overwritten by downloads from a later session.
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_DOWNLOAD_RECORD_ID.fetch_add(1, Ordering::Relaxed);
+    format!("cef_{timestamp:x}_{id:x}_{sequence:x}")
 }
 
 fn non_negative(value: i64) -> Option<u64> {
     u64::try_from(value).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::download_record_id;
+
+    #[test]
+    fn reusing_a_cef_download_id_does_not_reuse_the_library_record_id() {
+        let first = download_record_id(42);
+        let second = download_record_id(42);
+        assert_ne!(first, second);
+    }
 }
