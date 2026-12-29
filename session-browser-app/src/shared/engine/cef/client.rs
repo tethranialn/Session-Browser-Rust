@@ -17,7 +17,6 @@ wrap_client! {
         start_page_url: String,
         session_context: Arc<Mutex<Option<SessionContext>>>,
         internal_pages: Arc<Mutex<HashSet<String>>>,
-        inner: Arc<Mutex<SessionHandler>>,
     }
 
     impl Client {

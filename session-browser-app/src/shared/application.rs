@@ -378,7 +378,6 @@ impl SessionBrowserProcessHandler {
             start_page_url.to_owned(),
             self.session_context.clone(),
             Arc::new(Mutex::new(std::collections::HashSet::new())),
-            handler,
         ))
     }
 }
