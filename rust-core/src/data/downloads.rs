@@ -129,6 +129,22 @@ impl DownloadStore {
         }
         Ok(())
     }
+    /// Mark transfers that were still active at the previous shutdown as failed.
+    ///
+    /// CEF download callbacks are process-local. After a browser restart there is
+    /// no live callback that can advance those records, so keeping them in the
+    /// in-progress state would leave stale entries in the downloads library.
+    pub fn mark_interrupted_as_failed(&mut self) -> usize {
+        let mut interrupted = 0;
+        for record in &mut self.0 {
+            if record.status == DownloadStatus::InProgress {
+                record.status = DownloadStatus::Failed;
+                interrupted += 1;
+            }
+        }
+        interrupted
+    }
+
     pub fn remove(&mut self, id: &str) {
         self.0.retain(|entry| entry.id != id);
     }
@@ -197,6 +213,43 @@ mod tests {
             sanitize_download_file_name("safe-name.txt"),
             "safe-name.txt"
         );
+    }
+
+
+    #[test]
+    fn interrupted_downloads_become_failed_but_terminal_states_are_preserved() {
+        let mut store = DownloadStore(vec![
+            DownloadRecord {
+                id: "download_active".into(),
+                url: "https://example.com/active.zip".into(),
+                file_name: "active.zip".into(),
+                received_bytes: 10,
+                total_bytes: Some(100),
+                status: DownloadStatus::InProgress,
+            },
+            DownloadRecord {
+                id: "download_complete".into(),
+                url: "https://example.com/complete.zip".into(),
+                file_name: "complete.zip".into(),
+                received_bytes: 100,
+                total_bytes: Some(100),
+                status: DownloadStatus::Completed,
+            },
+            DownloadRecord {
+                id: "download_cancelled".into(),
+                url: "https://example.com/cancelled.zip".into(),
+                file_name: "cancelled.zip".into(),
+                received_bytes: 5,
+                total_bytes: Some(100),
+                status: DownloadStatus::Cancelled,
+            },
+        ]);
+
+        assert_eq!(store.mark_interrupted_as_failed(), 1);
+        assert_eq!(store.as_slice()[0].status, DownloadStatus::Failed);
+        assert_eq!(store.as_slice()[1].status, DownloadStatus::Completed);
+        assert_eq!(store.as_slice()[2].status, DownloadStatus::Cancelled);
+        assert_eq!(store.mark_interrupted_as_failed(), 0);
     }
 
     #[test]
