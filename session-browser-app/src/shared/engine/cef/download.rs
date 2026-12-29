@@ -28,7 +28,7 @@ struct DownloadReservation {
 }
 
 #[derive(Default)]
-struct DownloadHandlerState {
+pub(super) struct DownloadHandlerState {
     reservations: HashMap<u32, DownloadReservation>,
     last_persisted: HashMap<u32, (Instant, u64)>,
 }
