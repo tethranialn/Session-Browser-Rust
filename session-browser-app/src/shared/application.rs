@@ -15,6 +15,8 @@ wrap_window_delegate! {
         browser_view: RefCell<Option<BrowserView>>,
         runtime_style: RuntimeStyle,
         initial_show_state: ShowState,
+        close_tab_context: Option<Arc<Mutex<Option<SessionContext>>>>,
+        close_tab_id: Option<String>,
     }
 
     impl ViewDelegate {
@@ -49,6 +51,19 @@ wrap_window_delegate! {
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             let mut browser_view = self.browser_view.borrow_mut();
             *browser_view = None;
+            drop(browser_view);
+
+            if let (Some(session_context), Some(tab_id)) =
+                (&self.close_tab_context, self.close_tab_id.as_deref())
+            {
+                if let Ok(mut context_guard) = session_context.lock() {
+                    if let Some(context) = context_guard.as_mut() {
+                        if let Err(error) = context.close_tab(tab_id) {
+                            eprintln!("Failed to close browser tab {tab_id}: {error}");
+                        }
+                    }
+                }
+            }
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
@@ -93,6 +108,8 @@ wrap_browser_view_delegate! {
                 RefCell::new(popup_browser_view.cloned()),
                 self.runtime_style,
                 ShowState::NORMAL,
+                None,
+                None,
             );
             window_create_top_level(Some(&mut window_delegate));
 
@@ -260,6 +277,8 @@ wrap_browser_process_handler! {
                     RefCell::new(browser_view),
                     runtime_style,
                     initial_show_state,
+                    None,
+                    None,
                 );
                 window_create_top_level(Some(&mut delegate));
             } else {
@@ -362,8 +381,17 @@ pub(super) fn open_new_browser_window(
         RefCell::new(Some(browser_view)),
         runtime_style,
         ShowState::NORMAL,
+        Some(session_context.clone()),
+        Some(tab_id.clone()),
     );
-    window_create_top_level(Some(&mut window_delegate));
+    if window_create_top_level(Some(&mut window_delegate)).is_none() {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        eprintln!("CEF failed to create the requested browser window");
+    }
 }
 
 impl SessionBrowserProcessHandler {
