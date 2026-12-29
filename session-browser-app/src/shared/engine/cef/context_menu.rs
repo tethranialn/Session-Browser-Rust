@@ -25,6 +25,7 @@ const MENU_SEARCH_SELECTION: i32 = 8_106;
 const MENU_OPEN_LINK_WINDOW: i32 = 8_107;
 const MENU_OPEN_LINK_PRIVATE_WINDOW: i32 = 8_108;
 const MENU_DOWNLOAD_IMAGE: i32 = 8_109;
+const MAX_SEARCH_QUERY_CHARS: usize = 512;
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -117,6 +118,11 @@ wrap_context_menu_handler! {
                 let label = CefString::from(format!("Искать «{query}» в Google").as_str());
                 model.add_separator();
                 model.add_item(MENU_SEARCH_SELECTION, Some(&label));
+                let search = search_url(&query);
+                model.set_enabled(
+                    MENU_SEARCH_SELECTION,
+                    if allowed_group_url(&self.session_context, &self.tab_id, &search) { 1 } else { 0 },
+                );
             }
 
             let link_url = CefString::from(&params.link_url()).to_string();
@@ -299,7 +305,8 @@ wrap_context_menu_handler! {
                         return 1;
                     };
                     let selection = CefString::from(&params.selection_text()).to_string();
-                    let search = search_url(selection.trim());
+                    let query = selection.trim().chars().take(MAX_SEARCH_QUERY_CHARS).collect::<String>();
+                    let search = search_url(&query);
                     if allowed_group_url(&self.session_context, &self.tab_id, &search) {
                         if let Some(frame) = browser.main_frame() {
                             let url = CefString::from(search.as_str());
