@@ -437,7 +437,7 @@ mod tests {
             url: "https://example.com/?a=1&b=2".into(),
             folder: Some("Work & home".into()),
         }];
-        let html = bookmarks_page_html(&bookmarks);
+        let html = bookmarks_page_html(&bookmarks, true);
         assert!(html.contains("&lt;unsafe&gt;"));
         assert!(html.contains("a=1&amp;b=2"));
         assert!(html.contains("Work &amp; home"));

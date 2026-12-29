@@ -15,6 +15,7 @@ use std::{
     path::Path,
     process::Command,
     sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 wrap_request_handler! {
@@ -42,7 +43,7 @@ wrap_request_handler! {
             let url = CefString::from(&request.url()).to_string();
 
             if let Some((download_id, reveal)) = parse_download_action(&url) {
-                let frame_is_main = frame.is_some_and(|frame| frame.is_main() != 0);
+                let frame_is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
                 if user_gesture != 0 && frame_is_main {
                     if let Err(error) = open_download_action(
                         &self.session_context,
@@ -238,6 +239,30 @@ mod download_action_tests {
     use super::*;
 
     #[test]
+    fn library_action_routes_are_scoped_and_reject_malformed_values() {
+        assert!(matches!(
+            parse_library_action("https://session-browser.invalid/history/clear/week"),
+            Some(LibraryAction::ClearHistory(HistoryClearScope::Week))
+        ));
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/bookmarks/remove/bookmark_one"),
+            Some(LibraryAction::RemoveBookmark("bookmark_one".into()))
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/history/remove/68747470733a2f2f6578616d706c652e636f6d"),
+            Some(LibraryAction::RemoveHistory("https://example.com".into()))
+        );
+        for invalid in [
+            "https://session-browser.invalid/history/clear/yesterday",
+            "https://session-browser.invalid/history/remove/xyz",
+            "https://session-browser.invalid/bookmarks/remove/../state",
+            "https://session-browser.invalid/history/clear/all/extra",
+            "https://other.invalid/history/clear/all",
+        ] {
+            assert!(parse_library_action(invalid).is_none());
+        }
+    }
+
     fn download_action_routes_require_a_valid_kind_and_record_id() {
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
@@ -278,17 +303,24 @@ enum HistoryClearScope {
 
 fn parse_library_action(url: &str) -> Option<LibraryAction> {
     let path = url.strip_prefix("https://session-browser.invalid/")?;
-    let (kind, value) = path.split_once('/')?;
-    if value.is_empty() || value.contains('/') || value.contains(['?', '#']) {
+    let mut parts = path.split('/');
+    let section = parts.next()?;
+    let action = parts.next()?;
+    let value = parts.next()?;
+    if parts.next().is_some()
+        || value.is_empty()
+        || value.contains('?')
+        || value.contains('#')
+    {
         return None;
     }
 
-    match kind {
-        "history/remove" => {
+    match (section, action) {
+        ("history", "remove") => {
             let decoded = decode_hex(value)?;
             Some(LibraryAction::RemoveHistory(decoded))
         }
-        "history/clear" => {
+        ("history", "clear") => {
             let scope = match value {
                 "hour" => HistoryClearScope::Hour,
                 "day" => HistoryClearScope::Day,
@@ -299,7 +331,7 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
             };
             Some(LibraryAction::ClearHistory(scope))
         }
-        "bookmarks/remove" => {
+        ("bookmarks", "remove") => {
             if !value
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
