@@ -34,23 +34,25 @@ impl BrowserLibrary {
         let mut seen = BTreeSet::new();
         let mut suggestions = Vec::new();
         for bookmark in self.bookmarks.as_slice() {
-            if bookmark.url.to_lowercase().contains(&query)
-                || bookmark.title.to_lowercase().contains(&query)
+            if (bookmark.url.to_lowercase().contains(&query)
+                || bookmark.title.to_lowercase().contains(&query))
+                && seen.insert(bookmark.url.clone())
             {
-                if seen.insert(bookmark.url.clone()) {
-                    suggestions.push(LibrarySuggestion {
-                        url: bookmark.url.clone(),
-                        title: bookmark.title.clone(),
-                    });
-                    if suggestions.len() == limit {
-                        return suggestions;
-                    }
+                suggestions.push(LibrarySuggestion {
+                    url: bookmark.url.clone(),
+                    title: bookmark.title.clone(),
+                });
+                if suggestions.len() == limit {
+                    return suggestions;
                 }
             }
         }
 
-        for entry in self.history.suggestions(&query, limit.saturating_sub(suggestions.len())) {
-            if seen.insert(entry.url.clone()) {
+        for entry in self.history.as_slice() {
+            if (entry.url.to_lowercase().contains(&query)
+                || entry.title.to_lowercase().contains(&query))
+                && seen.insert(entry.url.clone())
+            {
                 suggestions.push(LibrarySuggestion {
                     url: entry.url.clone(),
                     title: entry.title.clone(),
@@ -108,5 +110,14 @@ mod tests {
         assert_eq!(suggestions[1].url, "https://example.org/");
         assert!(library.suggestions("  ", 10).is_empty());
         assert!(library.suggestions("example", 0).is_empty());
+
+        for index in 0..25 {
+            library.history.record(
+                &format!("https://history.example/{index}"),
+                &format!("HistoryItem {index}"),
+                index,
+            ).unwrap();
+        }
+        assert_eq!(library.suggestions("historyitem", 25).len(), 25);
     }
 }
