@@ -52,13 +52,16 @@ impl SessionHandler {
         })
     }
 
-    pub(super) fn record_download(&mut self, record: DownloadRecord) {
+    pub(super) fn record_download(&mut self, tab_id: &str, record: DownloadRecord) {
         let Ok(mut session_context) = self.session_context.lock() else {
             return;
         };
         let Some(session_context) = session_context.as_mut() else {
             return;
         };
+        if session_context.is_anonymous_tab(tab_id) {
+            return;
+        }
         if let Err(error) = session_context.record_download(record) {
             eprintln!("Failed to persist {{session::browser}} [R] download metadata: {error}");
         }
