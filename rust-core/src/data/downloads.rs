@@ -263,6 +263,33 @@ mod tests {
     }
 
     #[test]
+    fn clearing_finished_downloads_keeps_active_transfers_and_remove_is_reported() {
+        let mut store = DownloadStore::default();
+        for (id, status) in [
+            ("download_active", DownloadStatus::InProgress),
+            ("download_done", DownloadStatus::Completed),
+            ("download_failed", DownloadStatus::Failed),
+            ("download_cancelled", DownloadStatus::Cancelled),
+        ] {
+            store.upsert(DownloadRecord {
+                id: id.into(),
+                url: format!("https://example.com/{id}"),
+                file_name: format!("{id}.bin"),
+                received_bytes: 1,
+                total_bytes: Some(2),
+                status,
+            }).unwrap();
+        }
+
+        assert_eq!(store.clear_finished(), 3);
+        assert_eq!(store.as_slice().len(), 1);
+        assert_eq!(store.as_slice()[0].id, "download_active");
+        assert!(store.remove("download_active"));
+        assert!(!store.remove("download_active"));
+        assert!(store.as_slice().is_empty());
+    }
+
+    #[test]
     fn download_progress_is_bounded_and_file_names_cannot_escape() {
         let record = DownloadRecord {
             id: "download1".into(),

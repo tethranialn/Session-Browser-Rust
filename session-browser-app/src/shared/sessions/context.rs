@@ -4,7 +4,7 @@ use cef::*;
 use session_browser_core::{
     GroupKind,
     accounts::AccountStore,
-    data::DownloadRecord,
+    data::{Bookmark, DownloadRecord, LibraryError, LibrarySuggestion},
     core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
     library::BrowserLibrary,
     navigation::GroupNavigationPolicy,
@@ -21,6 +21,13 @@ pub struct SessionContext {
     contexts: HashMap<String, RequestContext>,
     state_store: ApplicationStateStore,
     persisted_state: PersistedApplicationState,
+}
+
+fn library_error(error: LibraryError) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("invalid browser library operation: {error:?}"),
+    )
 }
 
 impl SessionContext {
@@ -148,6 +155,95 @@ impl SessionContext {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("invalid history entry: {error:?}")))?;
         }
         self.save()
+    }
+
+    /// Add a validated bookmark and persist the updated library.
+    pub fn add_bookmark(&mut self, bookmark: Bookmark) -> Result<(), Box<dyn Error>> {
+        self.persisted_state
+            .library
+            .bookmarks
+            .add(bookmark)
+            .map_err(library_error)?;
+        self.save()
+    }
+
+    /// Edit a bookmark in place, retaining its stable ID and ordering.
+    pub fn update_bookmark(&mut self, bookmark: Bookmark) -> Result<(), Box<dyn Error>> {
+        self.persisted_state
+            .library
+            .bookmarks
+            .update(bookmark)
+            .map_err(library_error)?;
+        self.save()
+    }
+
+    /// Remove a bookmark record. This never changes the destination page.
+    pub fn remove_bookmark(&mut self, id: &str) -> Result<Bookmark, Box<dyn Error>> {
+        let removed = self
+            .persisted_state
+            .library
+            .bookmarks
+            .remove(id)
+            .map_err(library_error)?;
+        self.save()?;
+        Ok(removed)
+    }
+
+    /// Reorder bookmarks after validating that every current ID appears once.
+    pub fn reorder_bookmarks(&mut self, ids: &[String]) -> Result<(), Box<dyn Error>> {
+        self.persisted_state
+            .library
+            .bookmarks
+            .reorder(ids)
+            .map_err(library_error)?;
+        self.save()
+    }
+
+    /// Return merged address-bar suggestions with bookmarks ahead of history.
+    pub fn library_suggestions(&self, query: &str, limit: usize) -> Vec<LibrarySuggestion> {
+        self.persisted_state.library.suggestions(query, limit)
+    }
+
+    /// Clear all browsing history while keeping bookmarks and downloads intact.
+    pub fn clear_history(&mut self) -> Result<usize, Box<dyn Error>> {
+        let removed = self.persisted_state.library.history.as_slice().len();
+        if removed > 0 {
+            self.persisted_state.library.history.clear();
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Clear history from a Unix timestamp (inclusive), preserving older visits.
+    pub fn clear_history_since(&mut self, since: i64) -> Result<usize, Box<dyn Error>> {
+        let removed = self
+            .persisted_state
+            .library
+            .history
+            .clear_since(since)
+            .map_err(library_error)?;
+        if removed > 0 {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Remove download metadata without deleting a completed file on disk.
+    pub fn remove_download_record(&mut self, id: &str) -> Result<bool, Box<dyn Error>> {
+        let removed = self.persisted_state.library.downloads.remove(id);
+        if removed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Clear completed, failed and cancelled records but retain active transfers.
+    pub fn clear_finished_downloads(&mut self) -> Result<usize, Box<dyn Error>> {
+        let removed = self.persisted_state.library.downloads.clear_finished();
+        if removed > 0 {
+            self.save()?;
+        }
+        Ok(removed)
     }
 
     /// Persist validated CEF download metadata in the application-owned library.

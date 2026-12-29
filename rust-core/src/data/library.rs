@@ -82,3 +82,31 @@ pub enum LibraryError {
     LimitReached,
     InvalidOrder,
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::bookmarks::Bookmark;
+
+    #[test]
+    fn suggestions_merge_bookmarks_and_history_without_duplicate_urls() {
+        let mut library = BrowserLibrary::default();
+        library.bookmarks.add(Bookmark {
+            id: "bookmark_one".into(),
+            title: "Example page".into(),
+            url: "https://example.com/".into(),
+            folder: None,
+        }).unwrap();
+        library.history.record("https://example.com/", "Recent title", 20).unwrap();
+        library.history.record("https://example.org/", "Example docs", 10).unwrap();
+
+        let suggestions = library.suggestions("EXAMPLE", 10);
+        assert_eq!(suggestions.len(), 2);
+        assert_eq!(suggestions[0].url, "https://example.com/");
+        assert_eq!(suggestions[0].title, "Example page");
+        assert_eq!(suggestions[1].url, "https://example.org/");
+        assert!(library.suggestions("  ", 10).is_empty());
+        assert!(library.suggestions("example", 0).is_empty());
+    }
+}
