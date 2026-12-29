@@ -4,6 +4,7 @@ use super::{
     validation::{clean_text, validate_record_id, validate_web_url},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const MAX_DOWNLOADS: usize = 2_000;
 
@@ -41,6 +42,28 @@ impl DownloadStore {
     pub fn as_slice(&self) -> &[DownloadRecord] {
         &self.0
     }
+
+    /// Validate deserialized download metadata before it is exposed to the UI.
+    pub fn validate_and_normalize(&mut self) -> Result<(), LibraryError> {
+        if self.0.len() > MAX_DOWNLOADS {
+            return Err(LibraryError::LimitReached);
+        }
+        let mut ids = BTreeSet::new();
+        for record in &mut self.0 {
+            validate_record_id(&record.id)?;
+            validate_web_url(&record.url)?;
+            if !ids.insert(record.id.clone()) {
+                return Err(LibraryError::DuplicateId);
+            }
+            let file_name = clean_text(&record.file_name, 240);
+            if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+                return Err(LibraryError::InvalidRecord);
+            }
+            record.file_name = file_name;
+        }
+        Ok(())
+    }
+
     pub fn upsert(&mut self, record: DownloadRecord) -> Result<(), LibraryError> {
         validate_record_id(&record.id)?;
         validate_web_url(&record.url)?;
@@ -68,6 +91,49 @@ impl DownloadStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deserialized_downloads_reject_path_traversal_and_duplicate_ids() {
+        let mut unsafe_store: DownloadStore = serde_json::from_value(serde_json::json!([
+            {
+                "id": "download_one",
+                "url": "https://example.com/file",
+                "file_name": "../outside",
+                "received_bytes": 1,
+                "total_bytes": 10,
+                "status": "in_progress"
+            }
+        ]))
+        .unwrap();
+        assert_eq!(
+            unsafe_store.validate_and_normalize(),
+            Err(LibraryError::InvalidRecord)
+        );
+
+        let mut duplicates: DownloadStore = serde_json::from_value(serde_json::json!([
+            {
+                "id": "download_one",
+                "url": "https://example.com/a",
+                "file_name": "a.zip",
+                "received_bytes": 1,
+                "total_bytes": 10,
+                "status": "in_progress"
+            },
+            {
+                "id": "download_one",
+                "url": "https://example.com/b",
+                "file_name": "b.zip",
+                "received_bytes": 1,
+                "total_bytes": 10,
+                "status": "in_progress"
+            }
+        ]))
+        .unwrap();
+        assert_eq!(
+            duplicates.validate_and_normalize(),
+            Err(LibraryError::DuplicateId)
+        );
+    }
+
     #[test]
     fn download_progress_is_bounded_and_file_names_cannot_escape() {
         let record = DownloadRecord {

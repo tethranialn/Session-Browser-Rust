@@ -32,6 +32,7 @@ pub enum StateValidationError {
     UnsupportedVersion,
     InvalidWorkspace,
     DuplicateOrInvalidAccount,
+    InvalidLibrary,
 }
 
 impl PersistedApplicationState {
@@ -45,6 +46,9 @@ impl PersistedApplicationState {
         self.accounts
             .normalize()
             .map_err(|_| StateValidationError::DuplicateOrInvalidAccount)?;
+        self.library
+            .validate_and_normalize()
+            .map_err(|_| StateValidationError::InvalidLibrary)?;
 
         let keys = permission_session_keys(&workspace);
         self.permissions.normalize(&keys);
@@ -128,6 +132,33 @@ mod tests {
         assert_eq!(
             state.validate_and_normalize(),
             Err(StateValidationError::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn semantically_invalid_library_data_is_rejected() {
+        let workspace = BrowserWorkspace::default();
+        let mut state = PersistedApplicationState {
+            schema_version: APPLICATION_STATE_VERSION,
+            workspace: workspace.snapshot_for_persistence(),
+            settings: BrowserSettings::default(),
+            permissions: PermissionStore::default(),
+            accounts: AccountStore::default(),
+            library: serde_json::from_value(serde_json::json!({
+                "bookmarks": [{
+                    "id": "bookmark_bad",
+                    "title": "Unsafe",
+                    "url": "javascript:alert(1)",
+                    "folder": null
+                }],
+                "history": [],
+                "downloads": []
+            }))
+            .unwrap(),
+        };
+        assert_eq!(
+            state.validate_and_normalize(),
+            Err(StateValidationError::InvalidLibrary)
         );
     }
 

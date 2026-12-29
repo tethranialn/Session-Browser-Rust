@@ -13,6 +13,7 @@ use crate::{
     IdentityError, ProfileIdentity,
 };
 use std::fmt;
+use url::Url;
 
 /// Current in-memory workspace. It does not write state to disk.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -33,6 +34,7 @@ pub enum WorkspaceError {
     MissingIsolatedDomain,
     InvalidIsolatedDomain,
     UnsupportedSnapshotVersion,
+    InvalidTabUrl,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -50,6 +52,9 @@ impl fmt::Display for WorkspaceError {
             Self::InvalidIsolatedDomain => formatter.write_str("isolated group domain is invalid"),
             Self::UnsupportedSnapshotVersion => {
                 formatter.write_str("workspace snapshot version is not supported")
+            }
+            Self::InvalidTabUrl => {
+                formatter.write_str("persisted tab URL violates the browser navigation policy")
             }
         }
     }
@@ -260,6 +265,27 @@ impl BrowserWorkspace {
         url: Option<String>,
         title: impl Into<String>,
     ) -> Result<(), WorkspaceError> {
+        let (group, _) = self
+            .find_tab(tab_id)
+            .ok_or(WorkspaceError::TabNotFound)?;
+
+        if let Some(value) = url.as_deref() {
+            let parsed = Url::parse(value).map_err(|_| WorkspaceError::InvalidTabUrl)?;
+            let policy = GroupNavigationPolicy {
+                kind: group.kind,
+                domain: group.domain.clone().unwrap_or_default(),
+            };
+            let target = ParsedNavigationTarget {
+                scheme: parsed.scheme(),
+                hostname: parsed.host_str().unwrap_or_default(),
+                has_username: !parsed.username().is_empty(),
+                has_password: parsed.password().is_some(),
+                is_about_blank: value == "about:blank",
+            };
+            validate_navigation(&policy, &target)
+                .map_err(|_| WorkspaceError::InvalidTabUrl)?;
+        }
+
         let tab = self
             .find_tab_mut(tab_id)
             .ok_or(WorkspaceError::TabNotFound)?;
@@ -630,6 +656,100 @@ mod tests {
     fn snapshot_json_rejects_unknown_fields_instead_of_silently_accepting_them() {
         let json = r#"{"schema_version":1,"groups":[],"active_tab_id":"tab_unexpected"}"#;
         assert!(serde_json::from_str::<WorkspaceSnapshot>(json).is_err());
+    }
+
+    #[test]
+    fn tab_navigation_rejects_unsafe_urls_and_out_of_scope_isolated_urls() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace
+            .create_tab("group_main", "tab_regular", false)
+            .unwrap();
+
+        assert_eq!(
+            workspace.update_tab_navigation(
+                "tab_regular",
+                Some("javascript:alert(1)".to_owned()),
+                "Unsafe",
+            ),
+            Err(WorkspaceError::InvalidTabUrl)
+        );
+        assert_eq!(
+            workspace.update_tab_navigation(
+                "tab_regular",
+                Some("https://user:password@example.com/".to_owned()),
+                "Credentials",
+            ),
+            Err(WorkspaceError::InvalidTabUrl)
+        );
+        assert_eq!(workspace.tab("tab_regular").unwrap().url, None);
+
+        workspace
+            .create_group(
+                "group_chat",
+                GroupKind::Isolated,
+                Some("chat.example".to_owned()),
+            )
+            .unwrap();
+        workspace
+            .create_tab("group_chat", "tab_chat", false)
+            .unwrap();
+        assert_eq!(
+            workspace.update_tab_navigation(
+                "tab_chat",
+                Some("https://example.com/".to_owned()),
+                "Outside",
+            ),
+            Err(WorkspaceError::InvalidTabUrl)
+        );
+        workspace
+            .update_tab_navigation(
+                "tab_chat",
+                Some("https://login.chat.example/".to_owned()),
+                "Login",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn snapshot_restore_rejects_unsafe_or_out_of_scope_saved_urls() {
+        let unsafe_snapshot = WorkspaceSnapshot {
+            schema_version: WORKSPACE_SNAPSHOT_VERSION,
+            groups: vec![WorkspaceGroupSnapshot {
+                id: "group_main".to_owned(),
+                kind: GroupKind::NormalBrowser,
+                domain: None,
+                tabs: vec![WorkspaceTabSnapshot {
+                    id: "tab_unsafe".to_owned(),
+                    url: Some("javascript:alert(1)".to_owned()),
+                    title: "Unsafe".to_owned(),
+                }],
+            }],
+        };
+        assert_eq!(
+            BrowserWorkspace::restore_snapshot(unsafe_snapshot),
+            Err(WorkspaceError::InvalidTabUrl)
+        );
+
+        let isolated_snapshot = WorkspaceSnapshot {
+            schema_version: WORKSPACE_SNAPSHOT_VERSION,
+            groups: vec![WorkspaceGroupSnapshot {
+                id: "group_chat".to_owned(),
+                kind: GroupKind::Isolated,
+                domain: Some("chat.example".to_owned()),
+                tabs: vec![WorkspaceTabSnapshot {
+                    id: "tab_chat".to_owned(),
+                    url: Some("https://attacker.example/".to_owned()),
+                    title: "Outside".to_owned(),
+                }],
+            }],
+        };
+        assert_eq!(
+            BrowserWorkspace::restore_snapshot(isolated_snapshot),
+            Err(WorkspaceError::InvalidTabUrl)
+        );
     }
 
     #[test]

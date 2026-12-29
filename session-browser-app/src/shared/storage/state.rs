@@ -251,6 +251,53 @@ mod tests {
     }
 
     #[test]
+    fn unsafe_saved_tab_url_recovers_from_a_valid_backup() {
+        let (mut store, root) = test_store();
+        let initial = store.load_or_create_default().unwrap();
+        let mut saved = initial.clone();
+        saved.workspace.groups[0].tabs[0].url = Some("https://example.com/".into());
+        saved.workspace.groups[0].tabs[0].title = "Example".into();
+        store.save(&saved).unwrap();
+
+        let mut primary: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.state_file()).unwrap()).unwrap();
+        primary["workspace"]["groups"][0]["tabs"][0]["url"] =
+            serde_json::json!("javascript:alert(1)");
+        fs::write(store.state_file(), serde_json::to_vec(&primary).unwrap()).unwrap();
+
+        let restored = store.load_or_create_default().unwrap();
+        assert_eq!(restored.workspace.groups[0].tabs[0].url, None);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invalid_library_record_recovers_from_a_valid_backup() {
+        let (mut store, root) = test_store();
+        let initial = store.load_or_create_default().unwrap();
+        let mut saved = initial.clone();
+        saved.library.bookmarks = serde_json::from_value(serde_json::json!([
+            {
+                "id": "bookmark_safe",
+                "title": "Safe",
+                "url": "https://example.com/",
+                "folder": null
+            }
+        ]))
+        .unwrap();
+        store.save(&saved).unwrap();
+
+        let mut primary: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.state_file()).unwrap()).unwrap();
+        primary["library"]["bookmarks"][0]["url"] =
+            serde_json::json!("javascript:alert(1)");
+        fs::write(store.state_file(), serde_json::to_vec(&primary).unwrap()).unwrap();
+
+        let restored = store.load_or_create_default().unwrap();
+        assert!(restored.library.bookmarks.as_slice().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn valid_backup_is_loaded_after_primary_state_corruption() {
         let (mut store, root) = test_store();
         let first = store.load_or_create_default().unwrap();
