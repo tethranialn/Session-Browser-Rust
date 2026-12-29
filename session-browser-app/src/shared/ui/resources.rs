@@ -35,14 +35,25 @@ pub fn history_page_url(history: &[HistoryEntry], show_history: bool) -> String 
 }
 
 /// Build a full bookmarks manager from the validated application library.
-pub fn bookmarks_page_url(bookmarks: &[Bookmark]) -> String {
-    let html = bookmarks_page_html(bookmarks);
+pub fn bookmarks_page_url(bookmarks: &[Bookmark], can_edit: bool) -> String {
+    let html = bookmarks_page_html(bookmarks, can_edit);
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
 }
 
 fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
+    let controls = if show_history {
+        r#"<nav class="actions">
+<a href="https://session-browser.invalid/history/clear/hour">Очистить за час</a>
+<a href="https://session-browser.invalid/history/clear/day">За день</a>
+<a href="https://session-browser.invalid/history/clear/week">За неделю</a>
+<a href="https://session-browser.invalid/history/clear/month">За месяц</a>
+<a href="https://session-browser.invalid/history/clear/all">Всю историю</a>
+</nav>"#
+    } else {
+        ""
+    };
     let rows = if !show_history {
         "<p class=\"empty\">История скрыта в анонимной вкладке.</p>".to_owned()
     } else if history.is_empty() {
@@ -51,14 +62,18 @@ fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
         history.iter().take(500).map(render_history_entry).collect::<String>()
     };
 
-    library_page_html("История", &rows)
+    library_page_html("История", &format!("{controls}{rows}"))
 }
 
-fn bookmarks_page_html(bookmarks: &[Bookmark]) -> String {
+fn bookmarks_page_html(bookmarks: &[Bookmark], can_edit: bool) -> String {
     let rows = if bookmarks.is_empty() {
         "<p class=\"empty\">Закладок пока нет. Нажмите Ctrl+D на странице, чтобы сохранить её.</p>".to_owned()
     } else {
-        bookmarks.iter().take(500).map(render_bookmark).collect::<String>()
+        bookmarks
+            .iter()
+            .take(500)
+            .map(|bookmark| render_bookmark(bookmark, can_edit))
+            .collect::<String>()
     };
 
     library_page_html("Закладки", &rows)
@@ -78,9 +93,13 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .subtitle {{ color: #a7adbf; margin-bottom: 28px; }}
 .row {{ display: flex; flex-direction: column; gap: 7px; padding: 16px 18px; margin: 10px 0; border: 1px solid #343949; border-radius: 12px; background: #1b1f2a; }}
 .row:hover {{ border-color: #6678aa; }}
+.entry {{ display: flex; flex-direction: column; gap: 7px; color: inherit; text-decoration: none; }}
 .row strong {{ font-size: 15px; overflow-wrap: anywhere; }}
 .row small {{ color: #a7adbf; font-size: 12px; overflow-wrap: anywhere; }}
 .meta {{ color: #8993a9; font-size: 11px; }}
+.actions {{ display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 0 20px; }}
+.actions a, .remove {{ color: #aebcff; font-size: 12px; text-decoration: none; }}
+.actions a:hover, .remove:hover {{ text-decoration: underline; }}
 .empty {{ padding: 24px; color: #b8bdcb; background: #1b1f2a; border-radius: 12px; }}
 a {{ color: inherit; text-decoration: none; }}
 </style>
@@ -94,8 +113,15 @@ a {{ color: inherit; text-decoration: none; }}
 }
 
 fn render_history_entry(entry: &HistoryEntry) -> String {
+    let remove_url = encode_library_action_url(
+        "history/remove",
+        entry.url.as_bytes(),
+    );
+    let remove = remove_url
+        .map(|url| format!("<a class=\\"remove\\" href=\\"{url}\\">Удалить</a>"))
+        .unwrap_or_default();
     format!(
-        "<a class=\"row\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">Посещено: {}</span></a>",
+        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">Посещено: {}</span></a>{remove}</article>",
         escape_html(&entry.url),
         escape_html(&entry.title),
         escape_html(&entry.url),
@@ -103,15 +129,36 @@ fn render_history_entry(entry: &HistoryEntry) -> String {
     )
 }
 
-fn render_bookmark(bookmark: &Bookmark) -> String {
+fn render_bookmark(bookmark: &Bookmark, can_edit: bool) -> String {
     let folder = bookmark.folder.as_deref().unwrap_or("Без папки");
+    let remove = if can_edit {
+        format!(
+            "<a class=\\"remove\\" href=\\"https://session-browser.invalid/bookmarks/remove/{}\\">Удалить</a>",
+            escape_html(&bookmark.id)
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "<a class=\"row\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">{}</span></a>",
+        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>{remove}</article>",
         escape_html(&bookmark.url),
         escape_html(&bookmark.title),
         escape_html(&bookmark.url),
         escape_html(folder),
     )
+}
+
+/// Encode arbitrary URL bytes as a route-safe hexadecimal path segment.
+fn encode_library_action_url(action: &str, value: &[u8]) -> Option<String> {
+    if value.len() > 4096 {
+        return None;
+    }
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value {
+        use std::fmt::Write as _;
+        write!(&mut encoded, "{byte:02x}").ok()?;
+    }
+    Some(format!("https://session-browser.invalid/{action}/{encoded}"))
 }
 
 fn downloads_page_html(downloads: &[DownloadRecord], show_downloads: bool) -> String {
@@ -339,6 +386,29 @@ mod tests {
         assert!(html.contains("Загружается"));
         assert!(html.contains("value=\"50\""));
         assert!(html.contains("512 Б / 1.0 КБ"));
+    }
+
+    #[test]
+    fn history_and_bookmark_pages_offer_only_safe_explicit_mutations() {
+        let history = vec![HistoryEntry {
+            url: "https://example.com/a?q=1&b=2".into(),
+            title: "Example".into(),
+            visited_at: 1_700_000_000,
+        }];
+        let history_html = history_page_html(&history, true);
+        assert!(history_html.contains("history/clear/hour"));
+        assert!(history_html.contains("history/remove/68747470733a2f2f6578616d706c652e636f6d2f613f713d3126623d32"));
+        assert!(history_page_html(&history, false).contains("История скрыта"));
+        assert!(!history_page_html(&history, false).contains("history/clear/"));
+
+        let bookmarks = vec![Bookmark {
+            id: "bookmark_one".into(),
+            title: "Example".into(),
+            url: "https://example.com/".into(),
+            folder: None,
+        }];
+        assert!(bookmarks_page_html(&bookmarks, true).contains("bookmarks/remove/bookmark_one"));
+        assert!(!bookmarks_page_html(&bookmarks, false).contains("bookmarks/remove/"));
     }
 
     #[test]

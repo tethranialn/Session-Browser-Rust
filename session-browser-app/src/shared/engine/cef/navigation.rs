@@ -1,6 +1,7 @@
 use crate::shared::{
     sessions::SessionContext,
     storage::application_data_dir,
+    ui::resources,
 };
 use cef::*;
 use session_browser_core::{
@@ -53,6 +54,30 @@ wrap_request_handler! {
                     }
                 }
                 // Never let the browser navigate to this browser-internal command host.
+                return 1;
+            }
+
+            if let Some(action) = parse_library_action(&url) {
+                let frame_is_main = frame.is_some_and(|frame| frame.is_main() != 0);
+                if user_gesture != 0 && frame_is_main {
+                    match apply_library_action(&self.session_context, &self.tab_id, action) {
+                        Ok(page_url) => {
+                            if let Ok(mut pages) = self.internal_pages.lock() {
+                                if pages.len() >= 8 && !pages.contains(&page_url) {
+                                    pages.clear();
+                                }
+                                pages.insert(page_url.clone());
+                            }
+                            if let Some(frame) = frame {
+                                let page_url = CefString::from(page_url.as_str());
+                                frame.load_url(Some(&page_url));
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("Could not update browser library: {error}");
+                        }
+                    }
+                }
                 return 1;
             }
 
@@ -230,6 +255,149 @@ mod download_action_tests {
             "https://session-browser.invalid/downloads/open/download_123?query=1",
         ] {
             assert_eq!(parse_download_action(invalid), None);
+        }
+    }
+}
+
+
+#[derive(Debug)]
+enum LibraryAction {
+    RemoveHistory(String),
+    ClearHistory(HistoryClearScope),
+    RemoveBookmark(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HistoryClearScope {
+    Hour,
+    Day,
+    Week,
+    Month,
+    All,
+}
+
+fn parse_library_action(url: &str) -> Option<LibraryAction> {
+    let path = url.strip_prefix("https://session-browser.invalid/")?;
+    let (kind, value) = path.split_once('/')?;
+    if value.is_empty() || value.contains('/') || value.contains(['?', '#']) {
+        return None;
+    }
+
+    match kind {
+        "history/remove" => {
+            let decoded = decode_hex(value)?;
+            Some(LibraryAction::RemoveHistory(decoded))
+        }
+        "history/clear" => {
+            let scope = match value {
+                "hour" => HistoryClearScope::Hour,
+                "day" => HistoryClearScope::Day,
+                "week" => HistoryClearScope::Week,
+                "month" => HistoryClearScope::Month,
+                "all" => HistoryClearScope::All,
+                _ => return None,
+            };
+            Some(LibraryAction::ClearHistory(scope))
+        }
+        "bookmarks/remove" => {
+            if !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            {
+                return None;
+            }
+            Some(LibraryAction::RemoveBookmark(value.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn decode_hex(value: &str) -> Option<String> {
+    if value.is_empty() || value.len() > 8192 || !value.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(value.len() / 2);
+    for pair in value.as_bytes().chunks_exact(2) {
+        let high = (pair[0] as char).to_digit(16)? as u8;
+        let low = (pair[1] as char).to_digit(16)? as u8;
+        bytes.push((high << 4) | low);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn apply_library_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    action: LibraryAction,
+) -> Result<String, Box<dyn Error>> {
+    let mut guard = session_context
+        .lock()
+        .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+    let context = guard
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+
+    match action {
+        LibraryAction::RemoveHistory(url) => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous history cannot be changed",
+                ).into());
+            }
+            context.remove_history_entry(&url)?;
+            Ok(resources::history_page_url(
+                context.library().history.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::ClearHistory(scope) => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous history cannot be changed",
+                ).into());
+            }
+            match scope {
+                HistoryClearScope::All => {
+                    context.clear_history()?;
+                }
+                HistoryClearScope::Hour
+                | HistoryClearScope::Day
+                | HistoryClearScope::Week
+                | HistoryClearScope::Month => {
+                    let seconds = match scope {
+                        HistoryClearScope::Hour => 60 * 60,
+                        HistoryClearScope::Day => 24 * 60 * 60,
+                        HistoryClearScope::Week => 7 * 24 * 60 * 60,
+                        HistoryClearScope::Month => 30 * 24 * 60 * 60,
+                        HistoryClearScope::All => 0,
+                    };
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs()
+                        .min(i64::MAX as u64) as i64;
+                    context.clear_history_since(now.saturating_sub(seconds))?;
+                }
+            }
+            Ok(resources::history_page_url(
+                context.library().history.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::RemoveBookmark(id) => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile bookmarks",
+                ).into());
+            }
+            context.remove_bookmark(&id)?;
+            Ok(resources::bookmarks_page_url(
+                context.library().bookmarks.as_slice(),
+                true,
+            ))
         }
     }
 }
