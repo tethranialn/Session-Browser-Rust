@@ -36,6 +36,7 @@ struct DownloadHandlerState {
 wrap_download_handler! {
     pub(super) struct SessionDownloadHandler {
         inner: Arc<Mutex<SessionHandler>>,
+        tab_id: String,
         state: Arc<Mutex<DownloadHandlerState>>,
     }
 
@@ -182,7 +183,7 @@ wrap_download_handler! {
 impl SessionDownloadHandler {
     fn persist_record(&self, record: DownloadRecord) {
         if let Ok(mut inner) = self.inner.lock() {
-            inner.record_download(record);
+            inner.record_download(&self.tab_id, record);
         }
     }
 }
