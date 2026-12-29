@@ -352,7 +352,7 @@ pub(super) fn open_new_browser_window_at_url(
             let parsed = match session_browser_core::core::security::parse_web_url(&url) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    eprintln!("Cannot parse new-window destination: {error}");
+                    eprintln!("Cannot parse new-window destination: {error:?}");
                     return;
                 }
             };
@@ -367,7 +367,7 @@ pub(super) fn open_new_browser_window_at_url(
                 &source_policy,
                 &target,
             ) {
-                eprintln!("New-window destination violates navigation policy: {error}");
+                eprintln!("New-window destination violates navigation policy: {error:?}");
                 return;
             }
             Some(url)
