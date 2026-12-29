@@ -246,17 +246,27 @@ jobs:
           }
 
           $testInstall = Join-Path $env:RUNNER_TEMP "SessionBrowserSmoke"
+          $installLog = Join-Path $env:RUNNER_TEMP "SessionBrowserInstaller.log"
+          # The installer declares PrivilegesRequired=admin. Do not pass
+          # /CURRENTUSER unless command-line privilege overrides are enabled.
+          # Capture the Inno Setup log so preparation/install failures are actionable.
           $installArgs = @(
             "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
             "/NORESTART",
             "/SP-",
-            "/CURRENTUSER",
-            "/DIR=$testInstall"
+            "/DIR=$testInstall",
+            "/LOG=$installLog"
           )
           $installProcess = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
           if ($installProcess.ExitCode -ne 0) {
-            throw "The generated installer failed with exit code $($installProcess.ExitCode)."
+            if (Test-Path $installLog) {
+              Write-Host "Installer log ($installLog):"
+              Get-Content $installLog -Tail 160
+            } else {
+              Write-Warning "Inno Setup did not create its requested log file."
+            }
+            throw "The generated installer failed with exit code $($installProcess.ExitCode). See the installer log above."
           }
 
           $app = Join-Path $testInstall "session_browser.exe"
