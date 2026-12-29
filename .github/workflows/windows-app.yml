@@ -4,7 +4,7 @@ run-name: "{session::browser} [R] build for ${{ github.sha }}"
 
 on:
   push:
-    branches: ["main", "Sliced"]
+    branches: ["main"]
     paths:
       - "rust-core/**"
       - "session-browser-app/**"
