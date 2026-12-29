@@ -88,6 +88,13 @@ impl HistoryStore {
         Ok(before - self.0.len())
     }
 
+    /// Remove one visited URL from history without changing bookmarks.
+    pub fn remove(&mut self, url: &str) -> bool {
+        let before = self.0.len();
+        self.0.retain(|entry| entry.url != url);
+        self.0.len() != before
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }
@@ -147,6 +154,17 @@ mod tests {
         assert_eq!(store.as_slice()[0].visited_at, 10);
         assert_eq!(store.clear_since(20), Ok(0));
         assert_eq!(store.clear_since(0), Ok(1));
+    }
+
+    #[test]
+    fn remove_deletes_only_the_requested_history_url() {
+        let mut store = HistoryStore::default();
+        store.record("https://example.com/a", "A", 10).unwrap();
+        store.record("https://example.com/b", "B", 20).unwrap();
+        assert!(store.remove("https://example.com/a"));
+        assert!(!store.remove("https://example.com/a"));
+        assert_eq!(store.as_slice().len(), 1);
+        assert_eq!(store.as_slice()[0].url, "https://example.com/b");
     }
 
     #[test]

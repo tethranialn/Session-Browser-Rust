@@ -204,6 +204,15 @@ impl SessionContext {
         self.persisted_state.library.suggestions(query, limit)
     }
 
+    /// Remove a single history entry and persist the updated library.
+    pub fn remove_history_entry(&mut self, url: &str) -> Result<bool, Box<dyn Error>> {
+        let removed = self.persisted_state.library.history.remove(url);
+        if removed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
     /// Clear all browsing history while keeping bookmarks and downloads intact.
     pub fn clear_history(&mut self) -> Result<usize, Box<dyn Error>> {
         let removed = self.persisted_state.library.history.as_slice().len();
