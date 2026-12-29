@@ -14,7 +14,7 @@ on:
       - ".github/workflows/rust-core.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rust-core-${{ github.ref }}
