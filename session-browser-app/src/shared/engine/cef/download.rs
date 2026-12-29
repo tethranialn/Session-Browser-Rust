@@ -25,14 +25,14 @@ struct DownloadReservation {
 
 #[derive(Default)]
 struct DownloadHandlerState {
-    reservations: HashMap<i32, DownloadReservation>,
-    last_persisted: HashMap<i32, (Instant, u64)>,
+    reservations: HashMap<u32, DownloadReservation>,
+    last_persisted: HashMap<u32, (Instant, u64)>,
 }
 
 wrap_download_handler! {
     pub(super) struct SessionDownloadHandler {
         inner: Arc<Mutex<SessionHandler>>,
-        state: Mutex<DownloadHandlerState>,
+        state: Arc<Mutex<DownloadHandlerState>>,
     }
 
     impl DownloadHandler {
@@ -51,9 +51,9 @@ wrap_download_handler! {
             download_item: Option<&mut DownloadItem>,
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
-        ) {
+        ) -> i32 {
             let (Some(item), Some(callback)) = (download_item, callback) else {
-                return;
+                return 0;
             };
             let id = item.id();
             let url = CefString::from(&item.url()).to_string();
@@ -66,7 +66,7 @@ wrap_download_handler! {
                 Err(error) => {
                     // CEF cancels this download when its continuation is not executed.
                     eprintln!("Failed to reserve a safe download destination: {error}");
-                    return;
+                    return 0;
                 }
             };
 
@@ -89,6 +89,7 @@ wrap_download_handler! {
                 total_bytes: non_negative(item.total_bytes()),
                 status: DownloadStatus::InProgress,
             });
+            1
         }
 
         fn on_download_updated(
@@ -235,7 +236,7 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| "download".to_owned())
 }
 
-fn download_record_id(id: i32) -> String {
+fn download_record_id(id: u32) -> String {
     format!("cef_{id}")
 }
 
