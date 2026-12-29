@@ -44,9 +44,9 @@ pub fn bookmarks_page_url(bookmarks: &[Bookmark]) -> String {
 
 fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
     let rows = if !show_history {
-        "<p class=\\"empty\\">История скрыта в анонимной вкладке.</p>".to_owned()
+        "<p class=\"empty\">История скрыта в анонимной вкладке.</p>".to_owned()
     } else if history.is_empty() {
-        "<p class=\\"empty\\">История пока пуста.</p>".to_owned()
+        "<p class=\"empty\">История пока пуста.</p>".to_owned()
     } else {
         history.iter().take(500).map(render_history_entry).collect::<String>()
     };
@@ -56,7 +56,7 @@ fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
 
 fn bookmarks_page_html(bookmarks: &[Bookmark]) -> String {
     let rows = if bookmarks.is_empty() {
-        "<p class=\\"empty\\">Закладок пока нет. Нажмите Ctrl+D на странице, чтобы сохранить её.</p>".to_owned()
+        "<p class=\"empty\">Закладок пока нет. Нажмите Ctrl+D на странице, чтобы сохранить её.</p>".to_owned()
     } else {
         bookmarks.iter().take(500).map(render_bookmark).collect::<String>()
     };
@@ -95,7 +95,7 @@ a {{ color: inherit; text-decoration: none; }}
 
 fn render_history_entry(entry: &HistoryEntry) -> String {
     format!(
-        "<a class=\\"row\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">Посещено: {}</span></a>",
+        "<a class=\"row\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">Посещено: {}</span></a>",
         escape_html(&entry.url),
         escape_html(&entry.title),
         escape_html(&entry.url),
@@ -106,7 +106,7 @@ fn render_history_entry(entry: &HistoryEntry) -> String {
 fn render_bookmark(bookmark: &Bookmark) -> String {
     let folder = bookmark.folder.as_deref().unwrap_or("Без папки");
     format!(
-        "<a class=\\"row\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>",
+        "<a class=\"row\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">{}</span></a>",
         escape_html(&bookmark.url),
         escape_html(&bookmark.title),
         escape_html(&bookmark.url),
