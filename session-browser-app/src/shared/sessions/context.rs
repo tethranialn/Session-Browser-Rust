@@ -313,6 +313,54 @@ impl SessionContext {
         self.workspace.tab(tab_id)?.url.as_deref()
     }
 
+    pub fn tab_title(&self, tab_id: &str) -> Option<&str> {
+        Some(self.workspace.tab(tab_id)?.title.as_str())
+    }
+
+    /// Toggle a regular web page in the persistent bookmark library.
+    /// Unknown and anonymous tabs are rejected so private data cannot leak.
+    pub fn toggle_bookmark(
+        &mut self,
+        tab_id: &str,
+        bookmark_id: &str,
+        url: &str,
+        title: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        if self.is_anonymous_tab(tab_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "bookmarks cannot be changed from an anonymous tab",
+            ).into());
+        }
+
+        session_browser_core::core::security::parse_web_url(url)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("invalid bookmark URL: {error:?}")))?;
+
+        if let Some(existing_id) = self
+            .persisted_state
+            .library
+            .bookmarks
+            .by_url(url)
+            .map(|bookmark| bookmark.id.clone())
+        {
+            self.persisted_state
+                .library
+                .bookmarks
+                .remove(&existing_id)
+                .map_err(library_error)?;
+            self.save()?;
+            Ok(false)
+        } else {
+            self.add_bookmark(Bookmark {
+                id: bookmark_id.to_owned(),
+                title: title.to_owned(),
+                url: url.to_owned(),
+                folder: None,
+            })?;
+            Ok(true)
+        }
+    }
+
     pub fn navigation_policy(&self, tab_id: &str) -> Result<GroupNavigationPolicy, WorkspaceError> {
         self.workspace.navigation_policy(tab_id)
     }

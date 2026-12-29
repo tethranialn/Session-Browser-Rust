@@ -27,6 +27,11 @@ impl BookmarkStore {
         &self.0
     }
 
+    /// Find a saved page by its canonical URL.
+    pub fn by_url(&self, url: &str) -> Option<&Bookmark> {
+        self.0.iter().find(|bookmark| bookmark.url == url)
+    }
+
     /// Validate records loaded from disk and normalize display-only text.
     pub fn validate_and_normalize(&mut self) -> Result<(), LibraryError> {
         if self.0.len() > MAX_BOOKMARKS {
@@ -144,6 +149,25 @@ mod tests {
             unsafe_store.validate_and_normalize(),
             Err(LibraryError::InvalidUrl)
         );
+    }
+
+    #[test]
+    fn by_url_returns_the_matching_bookmark_without_mutating_order() {
+        let mut store = BookmarkStore::default();
+        for (id, url) in [
+            ("bookmark_one", "https://example.com/"),
+            ("bookmark_two", "https://example.org/"),
+        ] {
+            store.add(Bookmark {
+                id: id.into(),
+                title: id.into(),
+                url: url.into(),
+                folder: None,
+            }).unwrap();
+        }
+        assert_eq!(store.by_url("https://example.org/").unwrap().id, "bookmark_two");
+        assert!(store.by_url("https://missing.example/").is_none());
+        assert_eq!(store.as_slice()[0].id, "bookmark_one");
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod client;
 mod display;
 mod download;
 mod handler;
+mod keyboard;
 mod lifecycle;
 mod load;
 mod navigation;

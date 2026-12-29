@@ -1,10 +1,11 @@
 use super::{
     display::SessionDisplayHandler, download::SessionDownloadHandler, handler::SessionHandler,
-    lifecycle::SessionLifecycleHandler,
+    keyboard::SessionKeyboardHandler, lifecycle::SessionLifecycleHandler,
     load::SessionLoadHandler, navigation::SessionNavigationRequestHandler,
 };
 use cef::*;
 use session_browser_core::navigation::GroupNavigationPolicy;
+use crate::shared::sessions::SessionContext;
 use std::sync::{Arc, Mutex};
 
 wrap_client! {
@@ -13,6 +14,7 @@ wrap_client! {
         navigation_policy: GroupNavigationPolicy,
         tab_id: String,
         start_page_url: String,
+        session_context: Arc<Mutex<Option<SessionContext>>>,
     }
 
     impl Client {
@@ -44,6 +46,13 @@ wrap_client! {
 
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(SessionLoadHandler::new(self.inner.clone()))
+        }
+
+        fn input_handler(&self) -> Option<InputHandler> {
+            Some(SessionKeyboardHandler::new(
+                self.session_context.clone(),
+                self.tab_id.clone(),
+            ))
         }
     }
 }

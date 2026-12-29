@@ -296,6 +296,7 @@ impl SessionBrowserProcessHandler {
             navigation_policy,
             tab_id.to_owned(),
             start_page_url.to_owned(),
+            self.session_context.clone(),
         ))
     }
 }
