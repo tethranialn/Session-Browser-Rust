@@ -46,6 +46,9 @@ enum BrowserShortcut {
     StopLoading,
     CloseWindow,
     CloseAllWindows,
+    NextBrowserWindow,
+    PreviousBrowserWindow,
+    FocusBrowserWindow(u8),
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -73,6 +76,10 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         27 if event.modifiers & (MODIFIER_PRIMARY | MODIFIER_ALT | MODIFIER_SHIFT) == 0 => {
             Some(BrowserShortcut::StopLoading)
         } // Escape
+        9 if primary && shift => Some(BrowserShortcut::PreviousBrowserWindow), // Ctrl+Shift+Tab
+        9 if primary => Some(BrowserShortcut::NextBrowserWindow), // Ctrl+Tab
+        49..=57 if primary => Some(BrowserShortcut::FocusBrowserWindow((key - 48) as u8)), // Ctrl+1..9
+        97..=105 if primary => Some(BrowserShortcut::FocusBrowserWindow((key - 96) as u8)), // Ctrl+numpad 1..9
         87 if primary && shift => Some(BrowserShortcut::CloseAllWindows), // Ctrl+Shift+W
         87 if primary => Some(BrowserShortcut::CloseWindow), // Ctrl+W
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
@@ -265,6 +272,21 @@ wrap_input_handler! {
                         inner.close_all_browsers(false);
                     }
                 }
+                BrowserShortcut::NextBrowserWindow => {
+                    if let Ok(mut inner) = self.inner.lock() {
+                        inner.focus_relative_browser(Some(browser), 1);
+                    }
+                }
+                BrowserShortcut::PreviousBrowserWindow => {
+                    if let Ok(mut inner) = self.inner.lock() {
+                        inner.focus_relative_browser(Some(browser), -1);
+                    }
+                }
+                BrowserShortcut::FocusBrowserWindow(number) => {
+                    if let Ok(mut inner) = self.inner.lock() {
+                        inner.focus_browser_number(number);
+                    }
+                }
                 BrowserShortcut::Home => {
                     if let Some(frame) = browser.main_frame() {
                         let url = CefString::from(self.start_page_url.as_str());
@@ -454,6 +476,26 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(87, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::CloseAllWindows)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(9, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::NextBrowserWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(9, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::PreviousBrowserWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(49, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::FocusBrowserWindow(1))
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(57, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::FocusBrowserWindow(9))
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(105, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::FocusBrowserWindow(9))
         );
         assert_eq!(
             classify_shortcut(&key_event(36, MODIFIER_ALT)),

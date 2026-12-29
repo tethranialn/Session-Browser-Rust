@@ -348,6 +348,56 @@ impl SessionHandler {
         }
     }
 
+    /// Focus another open browser window relative to the window owning the key event.
+    pub(super) fn focus_relative_browser(
+        &mut self,
+        current: Option<&mut Browser>,
+        direction: i32,
+    ) {
+        let Some(mut current) = current.cloned() else {
+            return;
+        };
+        let Some(current_index) = self
+            .browser_list
+            .iter()
+            .position(|candidate| candidate.is_same(Some(&mut current)) != 0)
+        else {
+            return;
+        };
+        let len = self.browser_list.len();
+        if len < 2 {
+            return;
+        }
+        let target_index = (current_index as isize + direction as isize)
+            .rem_euclid(len as isize) as usize;
+        self.focus_browser_at(target_index);
+    }
+
+    /// Activate the Nth open browser window (1-based), wrapping index 9 to last.
+    pub(super) fn focus_browser_number(&mut self, number: u8) {
+        let index = if number == 9 {
+            self.browser_list.len().saturating_sub(1)
+        } else {
+            number.saturating_sub(1) as usize
+        };
+        self.focus_browser_at(index);
+    }
+
+    fn focus_browser_at(&mut self, index: usize) {
+        let Some(mut browser) = self.browser_list.get(index).cloned() else {
+            return;
+        };
+        if let Some(view) = browser_view_get_for_browser(Some(&mut browser)) {
+            if let Some(window) = view.window() {
+                window.show();
+                window.activate();
+            }
+        }
+        if let Some(host) = browser.host() {
+            host.set_focus(1);
+        }
+    }
+
     pub fn is_closing(&self) -> bool {
         self.is_closing
     }
