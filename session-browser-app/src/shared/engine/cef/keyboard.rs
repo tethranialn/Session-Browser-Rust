@@ -208,7 +208,7 @@ wrap_input_handler! {
                         return 1;
                     };
                     if let Some(window) = view.window() {
-                        window.set_fullscreen(i32::from(window.is_fullscreen() == 0));
+                        window.set_fullscreen(if window.is_fullscreen() == 0 { 1 } else { 0 });
                     }
                 }
                 BrowserShortcut::OpenDeveloperTools => {

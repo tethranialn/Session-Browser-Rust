@@ -53,7 +53,7 @@ wrap_download_handler! {
             let raw_url = url.to_string();
             self.inner
                 .lock()
-                .map(|inner| i32::from(inner.can_download(&self.tab_id, &raw_url)))
+                .map(|inner| if inner.can_download(&self.tab_id, &raw_url) { 1 } else { 0 })
                 .unwrap_or(0)
         }
 

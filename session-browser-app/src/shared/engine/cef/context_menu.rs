@@ -101,7 +101,7 @@ wrap_context_menu_handler! {
                 .ok()
                 .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
                 .unwrap_or(true);
-            model.set_enabled(MENU_BOOKMARK, i32::from(!anonymous));
+            model.set_enabled(MENU_BOOKMARK, if anonymous { 0 } else { 1 });
 
             let selection = CefString::from(&params.selection_text()).to_string();
             if !selection.trim().is_empty() {
@@ -117,7 +117,7 @@ wrap_context_menu_handler! {
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
                 model.set_enabled(
                     MENU_DOWNLOAD_LINK,
-                    i32::from(allowed_download_url(&self.session_context, &self.tab_id, &link_url)),
+                    if allowed_download_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 },
                 );
             }
         }
