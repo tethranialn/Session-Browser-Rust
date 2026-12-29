@@ -1,9 +1,9 @@
 name: Rust core
 
-# Keep the engine-independent domain suite green on the migration branch as well.
+# Run the engine-independent domain suite on the main development branch.
 on:
   push:
-    branches: ["main", "Sliced"]
+    branches: ["main"]
     paths:
       - "rust-core/**"
       - ".github/workflows/rust-core.yml"
@@ -36,17 +36,6 @@ jobs:
         run: cargo generate-lockfile --manifest-path rust-core/Cargo.toml
       - name: Format Rust core
         run: cargo fmt --manifest-path rust-core/Cargo.toml --all
-      - name: Persist rustfmt changes on Sliced
-        if: github.ref == 'refs/heads/Sliced' && matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          if ! git diff --quiet -- rust-core; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add rust-core
-            git commit -m "style(core): apply rustfmt"
-            git push
-          fi
       - name: Verify formatting
         run: cargo fmt --manifest-path rust-core/Cargo.toml --all -- --check
       - name: Run Clippy
