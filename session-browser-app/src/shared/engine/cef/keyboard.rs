@@ -73,14 +73,23 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
     }
 }
 
+const MAX_INTERNAL_PAGES: usize = 8;
+
+fn register_internal_page(internal_pages: &Mutex<HashSet<String>>, url: &str) {
+    if let Ok(mut pages) = internal_pages.lock() {
+        if pages.len() >= MAX_INTERNAL_PAGES && !pages.contains(url) {
+            pages.clear();
+        }
+        pages.insert(url.to_owned());
+    }
+}
+
 fn load_internal_page(
     browser: &Browser,
     internal_pages: &Mutex<HashSet<String>>,
     url: String,
 ) {
-    if let Ok(mut pages) = internal_pages.lock() {
-        pages.insert(url.clone());
-    }
+    register_internal_page(internal_pages, &url);
     if let Some(frame) = browser.main_frame() {
         let url = CefString::from(url.as_str());
         frame.load_url(Some(&url));
@@ -233,9 +242,7 @@ wrap_input_handler! {
                             !session_context.is_anonymous_tab(&self.tab_id),
                         )
                     };
-                    if let Ok(mut internal_pages) = self.internal_pages.lock() {
-                        internal_pages.insert(downloads_url.clone());
-                    }
+                    register_internal_page(&self.internal_pages, &downloads_url);
                     if let Some(frame) = browser.main_frame() {
                         let url = CefString::from(downloads_url.as_str());
                         frame.load_url(Some(&url));

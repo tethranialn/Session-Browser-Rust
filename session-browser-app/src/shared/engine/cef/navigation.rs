@@ -32,10 +32,11 @@ wrap_request_handler! {
                 return 0;
             }
 
-            // App-generated data pages are registered by this tab's keyboard
-            // handler and consumed once, so arbitrary web data: navigations stay blocked.
-            if let Ok(mut internal_pages) = self.internal_pages.lock() {
-                if internal_pages.remove(&url) {
+            // App-generated data pages stay allowlisted for this tab so refresh
+            // and back/forward navigation continue to work. Registration remains
+            // private to the client and is bounded by the keyboard handler.
+            if let Ok(internal_pages) = self.internal_pages.lock() {
+                if internal_pages.contains(&url) {
                     return 0;
                 }
             }

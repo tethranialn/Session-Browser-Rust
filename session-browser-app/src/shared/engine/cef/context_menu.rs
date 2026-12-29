@@ -2,6 +2,7 @@
 use cef::*;
 use crate::shared::sessions::SessionContext;
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
+use crate::shared::ui::toolbar::search_url;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -16,6 +17,7 @@ const MENU_RELOAD: i32 = 8_102;
 const MENU_PRINT: i32 = 8_103;
 const MENU_BOOKMARK: i32 = 8_104;
 const MENU_DOWNLOAD_LINK: i32 = 8_105;
+const MENU_SEARCH_SELECTION: i32 = 8_106;
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -100,6 +102,14 @@ wrap_context_menu_handler! {
                 .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
                 .unwrap_or(true);
             model.set_enabled(MENU_BOOKMARK, i32::from(!anonymous));
+
+            let selection = CefString::from(&params.selection_text()).to_string();
+            if !selection.trim().is_empty() {
+                let query = selection.trim().chars().take(64).collect::<String>();
+                let label = CefString::from(format!("Искать «{query}» в Google").as_str());
+                model.add_separator();
+                model.add_item(MENU_SEARCH_SELECTION, Some(&label));
+            }
 
             let link_url = CefString::from(&params.link_url()).to_string();
             if !link_url.is_empty() {
@@ -190,6 +200,23 @@ wrap_context_menu_handler! {
                     }
                     1
                 }
+                MENU_SEARCH_SELECTION => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let selection = CefString::from(&params.selection_text()).to_string();
+                    let search = search_url(selection.trim());
+                    if allowed_download_url(&self.session_context, &self.tab_id, &search) {
+                        if let Some(frame) = browser.main_frame() {
+                            let url = CefString::from(search.as_str());
+                            frame.load_url(Some(&url));
+                        }
+                    }
+                    1
+                }
                 _ => 0,
             }
         }
@@ -209,10 +236,19 @@ mod tests {
             MENU_PRINT,
             MENU_BOOKMARK,
             MENU_DOWNLOAD_LINK,
+            MENU_SEARCH_SELECTION,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
         assert!(ids.iter().all(|id| *id >= 8_100));
+    }
+
+    #[test]
+    fn selected_text_search_reuses_the_safe_search_url_encoder() {
+        assert_eq!(
+            search_url("rust browser"),
+            "https://www.google.com/search?q=rust+browser"
+        );
     }
 
     #[test]
