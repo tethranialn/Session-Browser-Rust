@@ -107,7 +107,7 @@ Windows build and runtime smoke test.
 
 ## Rust implementation layout and parity status
 
-The `Sliced` branch applies the same responsibility-based separation to the Rust port:
+The Rust implementation applies the same responsibility-based separation to the Electron reference:
 
 ```text
 rust-core/src/
@@ -130,7 +130,7 @@ Current Rust coverage includes profile identity, default-deny permission records
 
 The CEF Views BrowserView native toolbar is configured as the initial navigation toolbar. The typed tab strip is currently a presentation model: the UI does not yet create/switch/close multiple BrowserViews. Permission decisions, downloads, bookmarks and sidebar/player models also still need their complete native CEF event and UI wiring. Chromium profile-directory backup/restore and an OS-backed secret vault are not implemented. Do not describe those features as complete until their adapters and tests exist.
 
-The `Sliced` branch is development-only. It runs the core and Windows app CI, including application unit tests and an installer startup smoke test, but it does not publish releases.
+Development continues on `main`. Core and Windows app CI cover unit tests and an installer startup smoke test. Windows prereleases are only published through an explicit manual workflow dispatch.
 
 ## Browser runtime choice and security gate
 
