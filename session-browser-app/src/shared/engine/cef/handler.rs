@@ -3,6 +3,7 @@ use super::{
     tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
 };
 use crate::shared::{sessions::SessionContext, ui::branding};
+use session_browser_core::data::DownloadRecord;
 use cef::*;
 use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -49,6 +50,18 @@ impl SessionHandler {
                 session_context,
             })
         })
+    }
+
+    pub(super) fn record_download(&mut self, record: DownloadRecord) {
+        let Ok(mut session_context) = self.session_context.lock() else {
+            return;
+        };
+        let Some(session_context) = session_context.as_mut() else {
+            return;
+        };
+        if let Err(error) = session_context.record_download(record) {
+            eprintln!("Failed to persist {{session::browser}} [R] download metadata: {error}");
+        }
     }
 
     pub(super) fn on_title_change(

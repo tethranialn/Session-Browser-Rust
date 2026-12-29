@@ -4,6 +4,7 @@ use cef::*;
 use session_browser_core::{
     GroupKind,
     accounts::AccountStore,
+    data::DownloadRecord,
     core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
     library::BrowserLibrary,
     navigation::GroupNavigationPolicy,
@@ -129,6 +130,21 @@ impl SessionContext {
             .history
             .record(&url, &title, visited_at)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("invalid history entry: {error:?}")))?;
+        self.save()
+    }
+
+    /// Persist validated CEF download metadata in the application-owned library.
+    pub fn record_download(&mut self, record: DownloadRecord) -> Result<(), Box<dyn Error>> {
+        self.persisted_state
+            .library
+            .downloads
+            .upsert(record)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid download record: {error:?}"),
+                )
+            })?;
         self.save()
     }
 
