@@ -193,6 +193,13 @@ impl SessionContext {
         self.save()
     }
 
+    /// Unknown tabs are treated as anonymous to avoid persisting orphaned data.
+    pub fn is_anonymous_tab(&self, tab_id: &str) -> bool {
+        self.workspace
+            .tab(tab_id)
+            .map_or(true, |tab| tab.identity.anonymous)
+    }
+
     pub fn active_tab_id(&self) -> Option<&str> {
         self.workspace.active_tab_id()
     }
