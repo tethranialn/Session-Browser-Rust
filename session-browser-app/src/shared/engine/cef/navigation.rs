@@ -59,7 +59,7 @@ wrap_request_handler! {
             }
 
             if let Some(action) = parse_library_action(&url) {
-                let frame_is_main = frame.is_some_and(|frame| frame.is_main() != 0);
+                let frame_is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
                 if user_gesture != 0 && frame_is_main {
                     match apply_library_action(&self.session_context, &self.tab_id, action) {
                         Ok(page_url) => {

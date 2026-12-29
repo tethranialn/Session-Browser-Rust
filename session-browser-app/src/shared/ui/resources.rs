@@ -118,10 +118,10 @@ fn render_history_entry(entry: &HistoryEntry) -> String {
         entry.url.as_bytes(),
     );
     let remove = remove_url
-        .map(|url| format!("<a class=\\"remove\\" href=\\"{url}\\">Удалить</a>"))
+        .map(|url| format!("<a class=\"remove\" href=\"{url}\">Удалить</a>"))
         .unwrap_or_default();
     format!(
-        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">Посещено: {}</span></a>{remove}</article>",
+        "<article class=\"row\"><a class=\"entry\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">Посещено: {}</span></a>{remove}</article>",
         escape_html(&entry.url),
         escape_html(&entry.title),
         escape_html(&entry.url),
@@ -133,14 +133,14 @@ fn render_bookmark(bookmark: &Bookmark, can_edit: bool) -> String {
     let folder = bookmark.folder.as_deref().unwrap_or("Без папки");
     let remove = if can_edit {
         format!(
-            "<a class=\\"remove\\" href=\\"https://session-browser.invalid/bookmarks/remove/{}\\">Удалить</a>",
+            "<a class=\"remove\" href=\"https://session-browser.invalid/bookmarks/remove/{}\">Удалить</a>",
             escape_html(&bookmark.id)
         )
     } else {
         String::new()
     };
     format!(
-        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>{remove}</article>",
+        "<article class=\"row\"><a class=\"entry\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">{}</span></a>{remove}</article>",
         escape_html(&bookmark.url),
         escape_html(&bookmark.title),
         escape_html(&bookmark.url),
@@ -386,6 +386,27 @@ mod tests {
         assert!(html.contains("Загружается"));
         assert!(html.contains("value=\"50\""));
         assert!(html.contains("512 Б / 1.0 КБ"));
+    }
+
+    #[test]
+    fn history_entry_and_bookmark_removal_markup_uses_valid_html_quotes() {
+        let entry = HistoryEntry {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            visited_at: 1,
+        };
+        let row = render_history_entry(&entry);
+        assert!(row.contains("<article class=\"row\">"));
+        assert!(row.contains("<a class=\"remove\" href=\"https://session-browser.invalid/history/remove/"));
+
+        let bookmark = Bookmark {
+            id: "bookmark_one".into(),
+            title: "Example".into(),
+            url: "https://example.com/".into(),
+            folder: None,
+        };
+        let row = render_bookmark(&bookmark, true);
+        assert!(row.contains("<a class=\"remove\" href=\"https://session-browser.invalid/bookmarks/remove/bookmark_one\">"));
     }
 
     #[test]
