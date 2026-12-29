@@ -33,6 +33,9 @@ enum BrowserShortcut {
     ShowHistory,
     ShowBookmarks,
     OpenDownloadsDirectory,
+    ToggleFullscreen,
+    OpenDeveloperTools,
+    ViewSource,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -57,6 +60,10 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         189 | 109 if primary => Some(BrowserShortcut::ZoomOut), // Minus / numpad -
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
         80 if primary => Some(BrowserShortcut::Print), // P
+        73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
+        85 if primary => Some(BrowserShortcut::ViewSource), // Ctrl+U
+        122 => Some(BrowserShortcut::ToggleFullscreen), // F11
+        123 => Some(BrowserShortcut::OpenDeveloperTools), // F12
         36 if alt => Some(BrowserShortcut::Home), // Home
         72 if primary => Some(BrowserShortcut::ShowHistory), // H
         79 if primary && shift => Some(BrowserShortcut::ShowBookmarks), // Shift+O
@@ -175,6 +182,36 @@ wrap_input_handler! {
                 BrowserShortcut::Print => {
                     if let Some(host) = browser.host() {
                         host.print();
+                    }
+                }
+                BrowserShortcut::ToggleFullscreen => {
+                    let Some(mut view) = browser_view_get_for_browser(Some(browser)) else {
+                        return 1;
+                    };
+                    if let Some(window) = view.window() {
+                        window.set_fullscreen(i32::from(window.is_fullscreen() == 0));
+                    }
+                }
+                BrowserShortcut::OpenDeveloperTools => {
+                    if let Some(host) = browser.host() {
+                        if let Some(mut client) = host.client() {
+                            let window_info = WindowInfo {
+                                runtime_style: host.runtime_style(),
+                                ..Default::default()
+                            };
+                            let settings = BrowserSettings::default();
+                            host.show_dev_tools(
+                                Some(&window_info),
+                                Some(&mut client),
+                                Some(&settings),
+                                None,
+                            );
+                        }
+                    }
+                }
+                BrowserShortcut::ViewSource => {
+                    if let Some(frame) = browser.main_frame() {
+                        frame.view_source();
                     }
                 }
                 BrowserShortcut::Home => {
@@ -328,6 +365,22 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(80, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::Print)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(122, 0)),
+            Some(BrowserShortcut::ToggleFullscreen)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(123, 0)),
+            Some(BrowserShortcut::OpenDeveloperTools)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(73, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::OpenDeveloperTools)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(85, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::ViewSource)
         );
         assert_eq!(
             classify_shortcut(&key_event(36, MODIFIER_ALT)),
