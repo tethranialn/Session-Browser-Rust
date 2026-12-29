@@ -44,6 +44,8 @@ enum BrowserShortcut {
     NewWindow,
     NewPrivateWindow,
     StopLoading,
+    CloseWindow,
+    CloseAllWindows,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -71,6 +73,8 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         27 if event.modifiers & (MODIFIER_PRIMARY | MODIFIER_ALT | MODIFIER_SHIFT) == 0 => {
             Some(BrowserShortcut::StopLoading)
         } // Escape
+        87 if primary && shift => Some(BrowserShortcut::CloseAllWindows), // Ctrl+Shift+W
+        87 if primary => Some(BrowserShortcut::CloseWindow), // Ctrl+W
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
@@ -251,6 +255,16 @@ wrap_input_handler! {
                     );
                 }
                 BrowserShortcut::StopLoading => browser.stop_load(),
+                BrowserShortcut::CloseWindow => {
+                    if let Some(host) = browser.host() {
+                        host.close_browser(0);
+                    }
+                }
+                BrowserShortcut::CloseAllWindows => {
+                    if let Ok(mut inner) = self.inner.lock() {
+                        inner.close_all_browsers(false);
+                    }
+                }
                 BrowserShortcut::Home => {
                     if let Some(frame) = browser.main_frame() {
                         let url = CefString::from(self.start_page_url.as_str());
@@ -432,6 +446,14 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(27, MODIFIER_PRIMARY)),
             None
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(87, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::CloseWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(87, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::CloseAllWindows)
         );
         assert_eq!(
             classify_shortcut(&key_event(36, MODIFIER_ALT)),
