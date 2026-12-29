@@ -11,7 +11,14 @@ use session_browser_core::{
     permissions::PermissionStore,
     workspace::{BrowserWorkspace, WorkspaceError},
 };
-use std::{collections::HashMap, error::Error, io, path::PathBuf};
+use std::{
+    collections::HashMap,
+    error::Error,
+    io,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use crate::shared::storage::{application_data_dir, ApplicationStateStore};
 
@@ -28,6 +35,17 @@ fn library_error(error: LibraryError) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("invalid browser library operation: {error:?}"),
     )
+}
+
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_tab_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
+    format!("tab_{timestamp:x}_{sequence:x}")
 }
 
 impl SessionContext {
@@ -113,6 +131,27 @@ impl SessionContext {
     ) -> Result<(), Box<dyn Error>> {
         self.workspace.create_tab(group_id, tab_id, anonymous)?;
         self.save()
+    }
+
+    /// Create a new tab in the same group as an existing tab, then activate it.
+    /// The caller decides whether it becomes a separate native window or view.
+    pub fn create_sibling_tab(
+        &mut self,
+        source_tab_id: &str,
+        anonymous: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let group_id = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == source_tab_id))
+            .map(|group| group.id.clone())
+            .ok_or(WorkspaceError::TabNotFound)?;
+        let tab_id = next_tab_id();
+        self.workspace.create_tab(&group_id, tab_id.clone(), anonymous)?;
+        self.workspace.select_tab(&tab_id)?;
+        self.save()?;
+        Ok(tab_id)
     }
 
     /// Select a tab. Active selection is deliberately not restored between launches.

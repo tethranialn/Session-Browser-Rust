@@ -286,6 +286,86 @@ wrap_browser_process_handler! {
     }
 }
 
+/// Open a new regular or anonymous browser window from the current tab.
+pub(super) fn open_new_browser_window(
+    session_context: Arc<Mutex<Option<SessionContext>>>,
+    handler: Arc<Mutex<SessionHandler>>,
+    source_tab_id: &str,
+    runtime_style: RuntimeStyle,
+    anonymous: bool,
+) {
+    let (tab_id, navigation_policy, mut request_context, start_page_url) = {
+        let Ok(mut context_guard) = session_context.lock() else {
+            eprintln!("Cannot create a browser window: session state is locked");
+            return;
+        };
+        let Some(context) = context_guard.as_mut() else {
+            eprintln!("Cannot create a browser window: session state is unavailable");
+            return;
+        };
+        let tab_id = match context.create_sibling_tab(source_tab_id, anonymous) {
+            Ok(tab_id) => tab_id,
+            Err(error) => {
+                eprintln!("Cannot create a browser window: {error}");
+                return;
+            }
+        };
+        let navigation_policy = match context.navigation_policy(&tab_id) {
+            Ok(policy) => policy,
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot read browser-tab policy: {error}");
+                return;
+            }
+        };
+        let request_context = match context.context_for_tab(&tab_id) {
+            Ok(request_context) => request_context.clone(),
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot create a browser profile: {error}");
+                return;
+            }
+        };
+        let start_page_url = resources::start_page_url(context.library(), !anonymous);
+        (tab_id, navigation_policy, request_context, start_page_url)
+    };
+
+    let url = CefString::from(start_page_url.as_str());
+    let settings = BrowserSettings::default();
+    let mut client = SessionBrowserClient::new(
+        handler,
+        navigation_policy,
+        tab_id.clone(),
+        start_page_url,
+        session_context.clone(),
+        Arc::new(Mutex::new(std::collections::HashSet::new())),
+    );
+    let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
+    let Some(browser_view) = browser_view_create(
+        Some(&mut client),
+        Some(&url),
+        Some(&settings),
+        None,
+        Some(&mut request_context),
+        Some(&mut browser_view_delegate),
+    ) else {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        eprintln!("CEF failed to create the requested browser window");
+        return;
+    };
+
+    let mut window_delegate = SessionWindowDelegate::new(
+        RefCell::new(Some(browser_view)),
+        runtime_style,
+        ShowState::NORMAL,
+    );
+    window_create_top_level(Some(&mut window_delegate));
+}
+
 impl SessionBrowserProcessHandler {
     fn client_for_tab(&self, tab_id: &str, start_page_url: &str) -> Option<Client> {
         let session_context = self.session_context.lock().ok()?;
@@ -298,6 +378,7 @@ impl SessionBrowserProcessHandler {
             start_page_url.to_owned(),
             self.session_context.clone(),
             Arc::new(Mutex::new(std::collections::HashSet::new())),
+            handler,
         ))
     }
 }

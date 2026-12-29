@@ -1,5 +1,10 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
-use crate::shared::{sessions::SessionContext, ui::resources};
+use crate::shared::{
+    application::open_new_browser_window,
+    engine::cef::SessionHandler,
+    sessions::SessionContext,
+    ui::resources,
+};
 use cef::*;
 use std::{
     collections::HashSet,
@@ -36,6 +41,8 @@ enum BrowserShortcut {
     ToggleFullscreen,
     OpenDeveloperTools,
     ViewSource,
+    NewWindow,
+    NewPrivateWindow,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -59,6 +66,8 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         187 | 107 if primary => Some(BrowserShortcut::ZoomIn), // Plus / numpad +
         189 | 109 if primary => Some(BrowserShortcut::ZoomOut), // Minus / numpad -
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
+        78 if primary && shift => Some(BrowserShortcut::NewPrivateWindow), // Ctrl+Shift+N
+        78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
         85 if primary => Some(BrowserShortcut::ViewSource), // Ctrl+U
@@ -151,6 +160,7 @@ wrap_input_handler! {
         tab_id: String,
         start_page_url: String,
         internal_pages: Arc<Mutex<HashSet<String>>>,
+        inner: Arc<Mutex<SessionHandler>>,
     }
 
     impl InputHandler {
@@ -222,6 +232,19 @@ wrap_input_handler! {
                     if let Some(frame) = browser.main_frame() {
                         frame.view_source();
                     }
+                }
+                BrowserShortcut::NewWindow | BrowserShortcut::NewPrivateWindow => {
+                    let Some(host) = browser.host() else {
+                        return 1;
+                    };
+                    let anonymous = shortcut == BrowserShortcut::NewPrivateWindow;
+                    open_new_browser_window(
+                        self.session_context.clone(),
+                        self.inner.clone(),
+                        &self.tab_id,
+                        host.runtime_style(),
+                        anonymous,
+                    );
                 }
                 BrowserShortcut::Home => {
                     if let Some(frame) = browser.main_frame() {
@@ -388,6 +411,14 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(85, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::ViewSource)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(78, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::NewWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(78, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::NewPrivateWindow)
         );
         assert_eq!(
             classify_shortcut(&key_event(36, MODIFIER_ALT)),

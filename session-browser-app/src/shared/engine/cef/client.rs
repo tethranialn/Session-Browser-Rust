@@ -17,6 +17,7 @@ wrap_client! {
         start_page_url: String,
         session_context: Arc<Mutex<Option<SessionContext>>>,
         internal_pages: Arc<Mutex<HashSet<String>>>,
+        inner: Arc<Mutex<SessionHandler>>,
     }
 
     impl Client {
@@ -64,6 +65,7 @@ wrap_client! {
                 self.tab_id.clone(),
                 self.start_page_url.clone(),
                 self.internal_pages.clone(),
+                self.inner.clone(),
             ))
         }
     }
