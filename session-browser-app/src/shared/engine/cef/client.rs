@@ -1,6 +1,7 @@
 use super::{
-    display::SessionDisplayHandler, download::SessionDownloadHandler, handler::SessionHandler,
-    keyboard::SessionKeyboardHandler, lifecycle::SessionLifecycleHandler,
+    context_menu::SessionContextMenuHandler, display::SessionDisplayHandler,
+    download::SessionDownloadHandler, handler::SessionHandler, keyboard::SessionKeyboardHandler,
+    lifecycle::SessionLifecycleHandler,
     load::SessionLoadHandler, navigation::SessionNavigationRequestHandler,
 };
 use cef::*;
@@ -38,6 +39,13 @@ wrap_client! {
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(SessionDisplayHandler::new(
                 self.inner.clone(),
+                self.tab_id.clone(),
+            ))
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(SessionContextMenuHandler::new(
+                self.session_context.clone(),
                 self.tab_id.clone(),
             ))
         }

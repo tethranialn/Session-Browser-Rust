@@ -52,6 +52,33 @@ impl SessionHandler {
         })
     }
 
+    pub(super) fn can_download(&self, tab_id: &str, raw_url: &str) -> bool {
+        let Ok(url) = session_browser_core::core::security::parse_web_url(raw_url) else {
+            return false;
+        };
+        let Ok(context) = self.session_context.lock() else {
+            return false;
+        };
+        let Some(context) = context.as_ref() else {
+            return false;
+        };
+        if context.is_anonymous_tab(tab_id) {
+            // Anonymous browsing still permits downloads; only metadata is ephemeral.
+            return true;
+        }
+        let Ok(policy) = context.navigation_policy(tab_id) else {
+            return false;
+        };
+        let target = session_browser_core::navigation::ParsedNavigationTarget {
+            scheme: url.scheme(),
+            hostname: url.host_str().unwrap_or_default(),
+            has_username: !url.username().is_empty(),
+            has_password: url.password().is_some(),
+            is_about_blank: false,
+        };
+        session_browser_core::navigation::validate_navigation(&policy, &target).is_ok()
+    }
+
     pub(super) fn record_download(&mut self, tab_id: &str, record: DownloadRecord) {
         let Ok(mut session_context) = self.session_context.lock() else {
             return;

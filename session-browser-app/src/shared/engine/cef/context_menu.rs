@@ -1,0 +1,232 @@
+//! Native page and link context-menu commands for the CEF browser.
+use cef::*;
+use crate::shared::sessions::SessionContext;
+use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const MENU_BACK: i32 = 8_100;
+const MENU_FORWARD: i32 = 8_101;
+const MENU_RELOAD: i32 = 8_102;
+const MENU_PRINT: i32 = 8_103;
+const MENU_BOOKMARK: i32 = 8_104;
+const MENU_DOWNLOAD_LINK: i32 = 8_105;
+
+static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_bookmark_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_BOOKMARK_ID.fetch_add(1, Ordering::Relaxed);
+    format!("bookmark_{timestamp:x}_{sequence:x}")
+}
+
+fn allowed_download_url(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    raw_url: &str,
+) -> bool {
+    let Ok(url) = session_browser_core::core::security::parse_web_url(raw_url) else {
+        return false;
+    };
+    let Ok(context) = session_context.lock() else {
+        return false;
+    };
+    let Some(context) = context.as_ref() else {
+        return false;
+    };
+    if context.is_anonymous_tab(tab_id) {
+        // Anonymous downloads are allowed; their metadata is not persisted.
+        return true;
+    }
+    let Ok(policy) = context.navigation_policy(tab_id) else {
+        return false;
+    };
+    let scheme = url.scheme();
+    let hostname = url.host_str().unwrap_or_default();
+    let target = ParsedNavigationTarget {
+        scheme,
+        hostname,
+        has_username: !url.username().is_empty(),
+        has_password: url.password().is_some(),
+        is_about_blank: false,
+    };
+    validate_navigation(&policy, &target).is_ok()
+}
+
+wrap_context_menu_handler! {
+    pub(super) struct SessionContextMenuHandler {
+        session_context: Arc<Mutex<Option<SessionContext>>>,
+        tab_id: String,
+    }
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            let (Some(browser), Some(params), Some(model)) = (browser, params, model) else {
+                return;
+            };
+
+            model.add_separator();
+            let back_label = CefString::from("Назад");
+            let forward_label = CefString::from("Вперёд");
+            let reload_label = CefString::from("Перезагрузить");
+            let print_label = CefString::from("Печать");
+            let bookmark_label = CefString::from("Добавить / убрать закладку");
+            let download_label = CefString::from("Скачать ссылку");
+
+            model.add_item(MENU_BACK, Some(&back_label));
+            model.add_item(MENU_FORWARD, Some(&forward_label));
+            model.add_item(MENU_RELOAD, Some(&reload_label));
+            model.add_separator();
+            model.add_item(MENU_PRINT, Some(&print_label));
+            model.add_item(MENU_BOOKMARK, Some(&bookmark_label));
+
+            model.set_enabled(MENU_BACK, browser.can_go_back());
+            model.set_enabled(MENU_FORWARD, browser.can_go_forward());
+
+            let anonymous = self
+                .session_context
+                .lock()
+                .ok()
+                .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
+                .unwrap_or(true);
+            model.set_enabled(MENU_BOOKMARK, i32::from(!anonymous));
+
+            let link_url = CefString::from(&params.link_url()).to_string();
+            if !link_url.is_empty() {
+                model.add_separator();
+                model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
+                model.set_enabled(
+                    MENU_DOWNLOAD_LINK,
+                    i32::from(allowed_download_url(&self.session_context, &self.tab_id, &link_url)),
+                );
+            }
+        }
+
+        fn on_context_menu_command(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            command_id: i32,
+            _event_flags: EventFlags,
+        ) -> i32 {
+            match command_id {
+                MENU_BACK => {
+                    if let Some(browser) = browser {
+                        if browser.can_go_back() != 0 {
+                            browser.go_back();
+                        }
+                    }
+                    1
+                }
+                MENU_FORWARD => {
+                    if let Some(browser) = browser {
+                        if browser.can_go_forward() != 0 {
+                            browser.go_forward();
+                        }
+                    }
+                    1
+                }
+                MENU_RELOAD => {
+                    if let Some(browser) = browser {
+                        browser.reload();
+                    }
+                    1
+                }
+                MENU_PRINT => {
+                    if let Some(host) = browser.and_then(|browser| browser.host()) {
+                        host.print();
+                    }
+                    1
+                }
+                MENU_BOOKMARK => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(frame) = browser.main_frame() else {
+                        return 1;
+                    };
+                    let url = CefString::from(&frame.url()).to_string();
+                    let Ok(mut context) = self.session_context.lock() else {
+                        return 1;
+                    };
+                    let Some(context) = context.as_mut() else {
+                        return 1;
+                    };
+                    let title = context.tab_title(&self.tab_id).unwrap_or(url.as_str()).to_owned();
+                    if let Err(error) = context.toggle_bookmark(
+                        &self.tab_id,
+                        &next_bookmark_id(),
+                        &url,
+                        &title,
+                    ) {
+                        eprintln!("Context-menu bookmark command ignored: {error}");
+                    }
+                    1
+                }
+                MENU_DOWNLOAD_LINK => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url());
+                    let raw_url = url.to_string();
+                    if allowed_download_url(&self.session_context, &self.tab_id, &raw_url) {
+                        if let Some(host) = browser.host() {
+                            host.start_download(Some(url));
+                        }
+                    }
+                    1
+                }
+                _ => 0,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_menu_command_ids_are_unique_and_outside_cef_builtin_range() {
+        let ids = [
+            MENU_BACK,
+            MENU_FORWARD,
+            MENU_RELOAD,
+            MENU_PRINT,
+            MENU_BOOKMARK,
+            MENU_DOWNLOAD_LINK,
+        ];
+        let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        assert!(ids.iter().all(|id| *id >= 8_100));
+    }
+
+    #[test]
+    fn generated_bookmark_ids_are_unique_and_valid() {
+        let first = next_bookmark_id();
+        let second = next_bookmark_id();
+        assert_ne!(first, second);
+        assert!(first.starts_with("bookmark_"));
+        assert!(first
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')));
+    }
+}

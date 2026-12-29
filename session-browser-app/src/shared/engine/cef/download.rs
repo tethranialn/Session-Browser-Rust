@@ -44,10 +44,17 @@ wrap_download_handler! {
         fn can_download(
             &self,
             _browser: Option<&mut Browser>,
-            _url: Option<&CefString>,
+            url: Option<&CefString>,
             _request_method: Option<&CefString>,
         ) -> i32 {
-            1
+            let Some(url) = url else {
+                return 0;
+            };
+            let raw_url = url.to_string();
+            self.inner
+                .lock()
+                .map(|inner| i32::from(inner.can_download(&self.tab_id, &raw_url)))
+                .unwrap_or(0)
         }
 
         fn on_before_download(
