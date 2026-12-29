@@ -18,7 +18,10 @@ pub fn sanitize_download_file_name(value: &str) -> String {
         .chars()
         .map(|character| {
             if character.is_control()
-                || matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
             {
                 '_'
             } else {
@@ -179,12 +182,21 @@ mod tests {
 
     #[test]
     fn suggested_names_are_reduced_to_safe_portable_file_names() {
-        assert_eq!(sanitize_download_file_name("../../report.pdf"), "report.pdf");
+        assert_eq!(
+            sanitize_download_file_name("../../report.pdf"),
+            "report.pdf"
+        );
         assert_eq!(sanitize_download_file_name(r"..\..\CON.txt"), "_CON.txt");
-        assert_eq!(sanitize_download_file_name("bad:name?.zip"), "bad_name_.zip");
+        assert_eq!(
+            sanitize_download_file_name("bad:name?.zip"),
+            "bad_name_.zip"
+        );
         assert_eq!(sanitize_download_file_name("   ...   "), "download");
         assert_eq!(sanitize_download_file_name("LPT9.log"), "_LPT9.log");
-        assert_eq!(sanitize_download_file_name("safe-name.txt"), "safe-name.txt");
+        assert_eq!(
+            sanitize_download_file_name("safe-name.txt"),
+            "safe-name.txt"
+        );
     }
 
     #[test]
