@@ -385,7 +385,7 @@ pub(super) fn open_new_browser_window_at_url(
             if let Err(error) = context.update_tab_navigation(
                 &tab_id,
                 Some(url.to_owned()),
-                url.to_owned(),
+                "New tab",
             ) {
                 let _ = context.close_tab(&tab_id);
                 eprintln!("Cannot open the requested page in a new window: {error}");
