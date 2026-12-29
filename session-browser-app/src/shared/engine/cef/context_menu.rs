@@ -8,6 +8,8 @@ use crate::shared::{
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
 use std::{
+    io::{self, Write},
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -25,6 +27,45 @@ const MENU_SEARCH_SELECTION: i32 = 8_106;
 const MENU_OPEN_LINK_WINDOW: i32 = 8_107;
 const MENU_OPEN_LINK_PRIVATE_WINDOW: i32 = 8_108;
 const MENU_DOWNLOAD_IMAGE: i32 = 8_109;
+const MENU_COPY_PAGE_ADDRESS: i32 = 8_110;
+const MENU_COPY_LINK_ADDRESS: i32 = 8_111;
+const MENU_COPY_IMAGE_ADDRESS: i32 = 8_112;
+
+/// Copy URL text through the platform clipboard utility without invoking a shell.
+/// The URL remains data passed on stdin, never part of a command string.
+fn copy_to_clipboard(value: &str) -> io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut child = Command::new("clip.exe").stdin(Stdio::piped()).spawn()?;
+
+    #[cfg(target_os = "macos")]
+    let mut child = Command::new("pbcopy").stdin(Stdio::piped()).spawn()?;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .or_else(|_| {
+            Command::new("xclip")
+                .args(["-selection", "clipboard"])
+                .stdin(Stdio::piped())
+                .spawn()
+        })?;
+
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err(io::Error::other("clipboard process did not expose stdin"));
+    };
+    stdin.write_all(value.as_bytes())?;
+    drop(stdin);
+
+    let status = child.wait()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "clipboard utility exited with status {status}"
+        )))
+    }
+}
 const MAX_SEARCH_QUERY_CHARS: usize = 512;
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
@@ -129,25 +170,36 @@ wrap_context_menu_handler! {
             if !link_url.is_empty() {
                 let open_link_label = CefString::from("Открыть ссылку в новом окне");
                 let open_private_link_label = CefString::from("Открыть ссылку в анонимном окне");
+                let copy_link_label = CefString::from("Копировать ссылку");
                 model.add_separator();
+                model.add_item(MENU_COPY_LINK_ADDRESS, Some(&copy_link_label));
                 model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
                 model.add_item(MENU_OPEN_LINK_PRIVATE_WINDOW, Some(&open_private_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
                 let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
+                model.set_enabled(MENU_COPY_LINK_ADDRESS, allowed);
                 model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
                 model.set_enabled(MENU_OPEN_LINK_PRIVATE_WINDOW, allowed);
                 model.set_enabled(MENU_DOWNLOAD_LINK, allowed);
             }
 
+            let page_url = CefString::from(&params.page_url()).to_string();
+            if allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
+                let copy_page_label = CefString::from("Копировать адрес страницы");
+                model.add_separator();
+                model.add_item(MENU_COPY_PAGE_ADDRESS, Some(&copy_page_label));
+            }
+
             let image_url = CefString::from(&params.source_url()).to_string();
             if params.has_image_contents() != 0 && !image_url.is_empty() {
                 let image_label = CefString::from("Сохранить изображение");
+                let copy_image_label = CefString::from("Копировать адрес изображения");
                 model.add_separator();
+                model.add_item(MENU_COPY_IMAGE_ADDRESS, Some(&copy_image_label));
                 model.add_item(MENU_DOWNLOAD_IMAGE, Some(&image_label));
-                model.set_enabled(
-                    MENU_DOWNLOAD_IMAGE,
-                    if allowed_group_url(&self.session_context, &self.tab_id, &image_url) { 1 } else { 0 },
-                );
+                let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &image_url) { 1 } else { 0 };
+                model.set_enabled(MENU_COPY_IMAGE_ADDRESS, allowed);
+                model.set_enabled(MENU_DOWNLOAD_IMAGE, allowed);
             }
         }
 
@@ -210,6 +262,42 @@ wrap_context_menu_handler! {
                         &title,
                     ) {
                         eprintln!("Context-menu bookmark command ignored: {error}");
+                    }
+                    1
+                }
+                MENU_COPY_PAGE_ADDRESS => {
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.page_url()).to_string();
+                    if allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        if let Err(error) = copy_to_clipboard(&url) {
+                            eprintln!("Failed to copy page address: {error}");
+                        }
+                    }
+                    1
+                }
+                MENU_COPY_LINK_ADDRESS => {
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        if let Err(error) = copy_to_clipboard(&url) {
+                            eprintln!("Failed to copy link address: {error}");
+                        }
+                    }
+                    1
+                }
+                MENU_COPY_IMAGE_ADDRESS => {
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.source_url()).to_string();
+                    if allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        if let Err(error) = copy_to_clipboard(&url) {
+                            eprintln!("Failed to copy image address: {error}");
+                        }
                     }
                     1
                 }
@@ -338,6 +426,9 @@ mod tests {
             MENU_OPEN_LINK_WINDOW,
             MENU_OPEN_LINK_PRIVATE_WINDOW,
             MENU_DOWNLOAD_IMAGE,
+            MENU_COPY_PAGE_ADDRESS,
+            MENU_COPY_LINK_ADDRESS,
+            MENU_COPY_IMAGE_ADDRESS,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
@@ -350,6 +441,17 @@ mod tests {
             search_url("rust browser"),
             "https://www.google.com/search?q=rust+browser"
         );
+    }
+
+    #[test]
+    fn clipboard_menu_command_ids_are_unique() {
+        let ids = [
+            MENU_COPY_PAGE_ADDRESS,
+            MENU_COPY_LINK_ADDRESS,
+            MENU_COPY_IMAGE_ADDRESS,
+        ];
+        let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
+        assert_eq!(unique.len(), ids.len());
     }
 
     #[test]
