@@ -12,12 +12,14 @@ wrap_client! {
         inner: Arc<Mutex<SessionHandler>>,
         navigation_policy: GroupNavigationPolicy,
         tab_id: String,
+        start_page_url: String,
     }
 
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(SessionNavigationRequestHandler::new(
                 self.navigation_policy.clone(),
+                self.start_page_url.clone(),
             ))
         }
 

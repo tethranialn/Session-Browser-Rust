@@ -150,7 +150,14 @@ wrap_browser_process_handler! {
 
             // Restore the workspace and profile-backed CEF context. The first
             // saved regular tab is activated; anonymous tabs are never restored.
-            let (mut request_context, active_tab_id, saved_url, open_start_page) = {
+            let (
+                mut request_context,
+                active_tab_id,
+                saved_url,
+                open_start_page,
+                library,
+                anonymous_tab,
+            ) = {
                 let mut session_context = self
                     .session_context
                     .lock()
@@ -171,19 +178,30 @@ wrap_browser_process_handler! {
                     .to_owned();
                 let saved_url = session_context.tab_url(&active_tab_id).map(str::to_owned);
                 let open_start_page = session_context.settings().open_start_page_on_startup;
+                let library = session_context.library().clone();
+                let anonymous_tab = session_context.is_anonymous_tab(&active_tab_id);
                 let request_context = session_context
                     .context_for_tab(&active_tab_id)
                     .expect("Failed to create the initial CEF request context")
                     .clone();
-                (request_context, active_tab_id, saved_url, open_start_page)
+                (
+                    request_context,
+                    active_tab_id,
+                    saved_url,
+                    open_start_page,
+                    library,
+                    anonymous_tab,
+                )
             };
 
             // One shared browser lifecycle handler serves all CEF clients and
             // flushes durable state after the final browser window closes.
             let _handler =
                 SessionHandler::new(use_alloy_style, self.session_context.clone());
+            let internal_start_page_url =
+                resources::start_page_url(&library, !anonymous_tab);
             let mut client = self
-                .client_for_tab(&active_tab_id)
+                .client_for_tab(&active_tab_id, &internal_start_page_url)
                 .expect("Failed to create the initial CEF client");
 
             // Specify CEF browser settings here.
@@ -199,7 +217,7 @@ wrap_browser_process_handler! {
             } else if let Some(saved_url) = saved_url {
                 saved_url
             } else if open_start_page {
-                resources::start_page_url()
+                internal_start_page_url.clone()
             } else {
                 "about:blank".to_owned()
             };
@@ -269,10 +287,15 @@ wrap_browser_process_handler! {
 }
 
 impl SessionBrowserProcessHandler {
-    fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
+    fn client_for_tab(&self, tab_id: &str, start_page_url: &str) -> Option<Client> {
         let session_context = self.session_context.lock().ok()?;
         let navigation_policy = session_context.as_ref()?.navigation_policy(tab_id).ok()?;
         let handler = SessionHandler::instance()?;
-        Some(SessionBrowserClient::new(handler, navigation_policy, tab_id.to_owned()))
+        Some(SessionBrowserClient::new(
+            handler,
+            navigation_policy,
+            tab_id.to_owned(),
+            start_page_url.to_owned(),
+        ))
     }
 }

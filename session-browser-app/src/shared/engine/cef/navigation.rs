@@ -6,6 +6,7 @@ use session_browser_core::navigation::{
 wrap_request_handler! {
     pub(super) struct SessionNavigationRequestHandler {
         navigation_policy: GroupNavigationPolicy,
+        start_page_url: String,
     }
 
     impl RequestHandler {
@@ -25,7 +26,7 @@ wrap_request_handler! {
 
             // Allow the one bundled application page. All external top-level
             // navigation is validated against the owning tab's group policy.
-            if url == crate::shared::ui::resources::start_page_url() {
+            if url == self.start_page_url {
                 return 0;
             }
 
