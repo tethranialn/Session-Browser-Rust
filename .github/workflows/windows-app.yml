@@ -10,6 +10,13 @@ on:
       - "session-browser-app/**"
       - "packaging/**"
       - ".github/workflows/windows-app.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "rust-core/**"
+      - "session-browser-app/**"
+      - "packaging/**"
+      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 permissions:
