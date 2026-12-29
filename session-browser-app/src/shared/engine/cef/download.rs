@@ -192,7 +192,15 @@ fn reserve_download_target(
     record_id: String,
 ) -> io::Result<DownloadReservation> {
     let directory = application_data_dir()?.join("Downloads");
-    fs::create_dir_all(&directory)?;
+    reserve_download_target_in(&directory, suggested_name, record_id)
+}
+
+fn reserve_download_target_in(
+    directory: &Path,
+    suggested_name: &str,
+    record_id: String,
+) -> io::Result<DownloadReservation> {
+    fs::create_dir_all(directory)?;
     let safe_name = sanitize_download_file_name(suggested_name);
 
     for suffix in 0..10_000_u32 {
@@ -272,12 +280,72 @@ fn non_negative(value: i64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::download_record_id;
+    use super::{
+        add_numeric_suffix, download_record_id, file_name, reserve_download_target_in,
+    };
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    fn test_directory(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "session-browser-download-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
 
     #[test]
     fn reusing_a_cef_download_id_does_not_reuse_the_library_record_id() {
         let first = download_record_id(42);
         let second = download_record_id(42);
         assert_ne!(first, second);
+        assert!(first.starts_with("cef_"));
+    }
+
+    #[test]
+    fn simultaneous_downloads_reserve_different_names_atomically() {
+        let directory = test_directory("parallel");
+        let first = reserve_download_target_in(&directory, "report.pdf", "record_a".into())
+            .unwrap();
+        let second = reserve_download_target_in(&directory, "report.pdf", "record_b".into())
+            .unwrap();
+
+        assert_eq!(file_name(&first.path), "report.pdf");
+        assert_eq!(file_name(&second.path), "report (1).pdf");
+        assert!(first.marker.is_file());
+        assert!(second.marker.is_file());
+        assert_ne!(first.record_id, second.record_id);
+
+        fs::remove_file(first.marker).unwrap();
+        fs::remove_file(second.marker).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn existing_files_are_never_overwritten() {
+        let directory = test_directory("existing");
+        fs::write(directory.join("report.pdf"), b"keep existing contents").unwrap();
+
+        let reservation =
+            reserve_download_target_in(&directory, "report.pdf", "record_c".into()).unwrap();
+
+        assert_eq!(file_name(&reservation.path), "report (1).pdf");
+        assert_eq!(
+            fs::read(directory.join("report.pdf")).unwrap(),
+            b"keep existing contents"
+        );
+
+        fs::remove_file(reservation.marker).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reserved_names_remain_safe_when_building_collision_suffixes() {
+        assert_eq!(add_numeric_suffix("_CON.txt", 1), "_CON (1).txt");
+        assert_eq!(add_numeric_suffix("archive", 2), "archive (2)");
     }
 }
