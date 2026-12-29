@@ -145,8 +145,18 @@ impl DownloadStore {
         interrupted
     }
 
-    pub fn remove(&mut self, id: &str) {
+    /// Remove one library record without deleting the downloaded file.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.0.len();
         self.0.retain(|entry| entry.id != id);
+        self.0.len() != before
+    }
+
+    /// Clear terminal records while keeping active transfers visible.
+    pub fn clear_finished(&mut self) -> usize {
+        let before = self.0.len();
+        self.0.retain(|entry| entry.status == DownloadStatus::InProgress);
+        before - self.0.len()
     }
 }
 
