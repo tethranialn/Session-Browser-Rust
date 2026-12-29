@@ -77,6 +77,17 @@ impl HistoryStore {
             .take(limit.min(20))
             .collect()
     }
+    /// Remove entries visited at or after the given Unix timestamp (inclusive).
+    /// Returns the number of removed entries. Negative timestamps are invalid.
+    pub fn clear_since(&mut self, since: i64) -> Result<usize, LibraryError> {
+        if since < 0 {
+            return Err(LibraryError::InvalidRecord);
+        }
+        let before = self.0.len();
+        self.0.retain(|entry| entry.visited_at < since);
+        Ok(before - self.0.len())
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }
@@ -114,6 +125,19 @@ mod tests {
             duplicate_urls.validate_and_normalize(),
             Err(LibraryError::InvalidRecord)
         );
+    }
+
+    #[test]
+    fn clear_since_preserves_older_entries_and_rejects_negative_time() {
+        let mut store = HistoryStore::default();
+        store.record("https://example.com/a", "A", 10).unwrap();
+        store.record("https://example.com/b", "B", 20).unwrap();
+        assert_eq!(store.clear_since(-1), Err(LibraryError::InvalidRecord));
+        assert_eq!(store.as_slice().len(), 2);
+        assert_eq!(store.clear_since(20), Ok(1));
+        assert_eq!(store.as_slice()[0].visited_at, 10);
+        assert_eq!(store.clear_since(20), Ok(0));
+        assert_eq!(store.clear_since(0), Ok(1));
     }
 
     #[test]
