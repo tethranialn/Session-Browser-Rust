@@ -4,8 +4,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JsonRecoverySource {
@@ -35,8 +38,14 @@ fn atomic_write_bytes_inner(path: &Path, bytes: &[u8], rotate_backup: bool) -> i
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    // Timestamps may collide at filesystem clock resolution, especially on
+    // Windows. Add a process-local sequence for concurrent atomic writes.
+    let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let mut temp_name = path.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(format!(".tmp-{}-{timestamp}", std::process::id()));
+    temp_name.push(format!(
+        ".tmp-{}-{timestamp}-{sequence}",
+        std::process::id()
+    ));
     let temp_path = parent.join(temp_name);
 
     let result = (|| {
@@ -170,6 +179,8 @@ mod tests {
     use super::*;
     use serde::{Deserialize, Serialize};
 
+    static TEST_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
     #[derive(Debug, Deserialize, PartialEq, Serialize)]
     struct State {
         tabs: Vec<String>,
@@ -182,15 +193,16 @@ mod tests {
     }
 
     fn temp_dir() -> PathBuf {
+        let sequence = TEST_DIRECTORY_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "session-browser-persistence-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "session-browser-persistence-{}-{timestamp}-{sequence}",
+            std::process::id()
         ));
-        fs::create_dir_all(&path).unwrap();
+        fs::create_dir(&path).unwrap();
         path
     }
 
