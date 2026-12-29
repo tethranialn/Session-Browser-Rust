@@ -1,5 +1,8 @@
 use cef::*;
-use session_browser_core::{data::{DownloadRecord, DownloadStatus}, library::BrowserLibrary};
+use session_browser_core::{
+    data::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
+    library::BrowserLibrary,
+};
 
 const MAX_START_PAGE_BOOKMARKS: usize = 12;
 const MAX_START_PAGE_HISTORY: usize = 8;
@@ -20,6 +23,95 @@ pub fn downloads_page_url(downloads: &[DownloadRecord], show_downloads: bool) ->
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
+}
+
+/// Build a safe, browser-owned history page. Private sessions receive no
+/// regular-profile history records.
+pub fn history_page_url(history: &[HistoryEntry], show_history: bool) -> String {
+    let html = history_page_html(history, show_history);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+/// Build a full bookmarks manager from the validated application library.
+pub fn bookmarks_page_url(bookmarks: &[Bookmark]) -> String {
+    let html = bookmarks_page_html(bookmarks);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
+    let rows = if !show_history {
+        "<p class=\\"empty\\">История скрыта в анонимной вкладке.</p>".to_owned()
+    } else if history.is_empty() {
+        "<p class=\\"empty\\">История пока пуста.</p>".to_owned()
+    } else {
+        history.iter().take(500).map(render_history_entry).collect::<String>()
+    };
+
+    library_page_html("История", &rows)
+}
+
+fn bookmarks_page_html(bookmarks: &[Bookmark]) -> String {
+    let rows = if bookmarks.is_empty() {
+        "<p class=\\"empty\\">Закладок пока нет. Нажмите Ctrl+D на странице, чтобы сохранить её.</p>".to_owned()
+    } else {
+        bookmarks.iter().take(500).map(render_bookmark).collect::<String>()
+    };
+
+    library_page_html("Закладки", &rows)
+}
+
+fn library_page_html(title: &str, rows: &str) -> String {
+    format!(r#"<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{} — {{session::browser}} [R]</title>
+<style>
+:root {{ color-scheme: dark; font-family: Segoe UI, sans-serif; background: #11131a; color: #eef0f7; }}
+body {{ max-width: 920px; margin: 48px auto; padding: 0 24px; }}
+h1 {{ font-size: 30px; margin-bottom: 8px; }}
+.subtitle {{ color: #a7adbf; margin-bottom: 28px; }}
+.row {{ display: flex; flex-direction: column; gap: 7px; padding: 16px 18px; margin: 10px 0; border: 1px solid #343949; border-radius: 12px; background: #1b1f2a; }}
+.row:hover {{ border-color: #6678aa; }}
+.row strong {{ font-size: 15px; overflow-wrap: anywhere; }}
+.row small {{ color: #a7adbf; font-size: 12px; overflow-wrap: anywhere; }}
+.meta {{ color: #8993a9; font-size: 11px; }}
+.empty {{ padding: 24px; color: #b8bdcb; background: #1b1f2a; border-radius: 12px; }}
+a {{ color: inherit; text-decoration: none; }}
+</style>
+</head>
+<body>
+<h1>{}</h1>
+<p class="subtitle">Библиотека браузера Session Browser.</p>
+{}
+</body>
+</html>"#, escape_html(title), escape_html(title), rows)
+}
+
+fn render_history_entry(entry: &HistoryEntry) -> String {
+    format!(
+        "<a class=\\"row\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">Посещено: {}</span></a>",
+        escape_html(&entry.url),
+        escape_html(&entry.title),
+        escape_html(&entry.url),
+        entry.visited_at,
+    )
+}
+
+fn render_bookmark(bookmark: &Bookmark) -> String {
+    let folder = bookmark.folder.as_deref().unwrap_or("Без папки");
+    format!(
+        "<a class=\\"row\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>",
+        escape_html(&bookmark.url),
+        escape_html(&bookmark.title),
+        escape_html(&bookmark.url),
+        escape_html(folder),
+    )
 }
 
 fn downloads_page_html(downloads: &[DownloadRecord], show_downloads: bool) -> String {
@@ -236,6 +328,38 @@ mod tests {
         assert!(html.contains("Загружается"));
         assert!(html.contains("value=\"50\""));
         assert!(html.contains("512 Б / 1.0 КБ"));
+    }
+
+    #[test]
+    fn history_page_escapes_urls_and_hides_regular_history_in_private_mode() {
+        let history = vec![HistoryEntry {
+            url: "https://example.com/?q=<unsafe>".into(),
+            title: "<unsafe title>".into(),
+            visited_at: 1_700_000_000,
+        }];
+        let regular = history_page_html(&history, true);
+        assert!(regular.contains("&lt;unsafe title&gt;"));
+        assert!(regular.contains("q=&lt;unsafe&gt;"));
+        assert!(regular.contains("Посещено: 1700000000"));
+
+        let private = history_page_html(&history, false);
+        assert!(private.contains("История скрыта в анонимной вкладке."));
+        assert!(!private.contains("example.com"));
+        assert!(!private.contains("unsafe title"));
+    }
+
+    #[test]
+    fn bookmarks_manager_renders_folder_names_and_safe_link_attributes() {
+        let bookmarks = vec![Bookmark {
+            id: "bookmark_one".into(),
+            title: "<unsafe>".into(),
+            url: "https://example.com/?a=1&b=2".into(),
+            folder: Some("Work & home".into()),
+        }];
+        let html = bookmarks_page_html(&bookmarks);
+        assert!(html.contains("&lt;unsafe&gt;"));
+        assert!(html.contains("a=1&amp;b=2"));
+        assert!(html.contains("Work &amp; home"));
     }
 
     #[test]

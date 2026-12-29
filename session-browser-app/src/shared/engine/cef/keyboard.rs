@@ -30,6 +30,8 @@ enum BrowserShortcut {
     Print,
     Home,
     ShowDownloads,
+    ShowHistory,
+    ShowBookmarks,
     OpenDownloadsDirectory,
 }
 
@@ -56,9 +58,25 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
         80 if primary => Some(BrowserShortcut::Print), // P
         36 if alt => Some(BrowserShortcut::Home), // Home
+        72 if primary => Some(BrowserShortcut::ShowHistory), // H
+        79 if primary && shift => Some(BrowserShortcut::ShowBookmarks), // Shift+O
         74 if primary && shift => Some(BrowserShortcut::OpenDownloadsDirectory), // Shift+J
         74 if primary => Some(BrowserShortcut::ShowDownloads), // J
         _ => None,
+    }
+}
+
+fn load_internal_page(
+    browser: &Browser,
+    internal_pages: &Mutex<HashSet<String>>,
+    url: String,
+) {
+    if let Ok(mut pages) = internal_pages.lock() {
+        pages.insert(url.clone());
+    }
+    if let Some(frame) = browser.main_frame() {
+        let url = CefString::from(url.as_str());
+        frame.load_url(Some(&url));
     }
 }
 
@@ -186,6 +204,35 @@ wrap_input_handler! {
                         frame.load_url(Some(&url));
                     }
                 }
+                BrowserShortcut::ShowHistory => {
+                    let history_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        resources::history_page_url(
+                            session_context.library().history.as_slice(),
+                            !session_context.is_anonymous_tab(&self.tab_id),
+                        )
+                    };
+                    load_internal_page(browser, &self.internal_pages, history_url);
+                }
+                BrowserShortcut::ShowBookmarks => {
+                    let bookmarks_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        resources::bookmarks_page_url(
+                            session_context.library().bookmarks.as_slice(),
+                        )
+                    };
+                    load_internal_page(browser, &self.internal_pages, bookmarks_url);
+                }
                 BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
@@ -293,6 +340,14 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(74, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::OpenDownloadsDirectory)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(72, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::ShowHistory)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(79, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ShowBookmarks)
         );
     }
 
