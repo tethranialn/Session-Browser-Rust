@@ -507,3 +507,20 @@ impl SessionContext {
             .ok_or_else(|| io::Error::other("CEF request context was not retained").into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_tab_ids_are_unique_and_valid() {
+        let first = next_tab_id();
+        let second = next_tab_id();
+        assert_ne!(first, second);
+        assert!(first.starts_with("tab_"));
+        assert!(first.len() <= 96);
+        assert!(first
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')));
+    }
+}
