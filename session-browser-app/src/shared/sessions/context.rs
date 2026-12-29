@@ -36,6 +36,15 @@ impl SessionContext {
 
         let mut state_store = ApplicationStateStore::new(app_data.join("state.json"));
         let mut persisted_state = state_store.load_or_create_default()?;
+        let interrupted_downloads = persisted_state
+            .library
+            .downloads
+            .mark_interrupted_as_failed();
+        if interrupted_downloads > 0 {
+            eprintln!(
+                "Marked {interrupted_downloads} interrupted download(s) as failed after restart"
+            );
+        }
         let mut workspace = BrowserWorkspace::restore_snapshot(persisted_state.workspace.clone())?;
 
         // A valid but empty snapshot is recoverable: the app always needs one
