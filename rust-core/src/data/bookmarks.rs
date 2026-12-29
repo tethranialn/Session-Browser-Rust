@@ -67,6 +67,22 @@ impl BookmarkStore {
         });
         Ok(())
     }
+    /// Replace a bookmark in place, preserving its position and stable ID.
+    pub fn update(&mut self, bookmark: Bookmark) -> Result<(), LibraryError> {
+        validate_record_id(&bookmark.id)?;
+        validate_web_url(&bookmark.url)?;
+        let existing = self.0.iter_mut().find(|entry| entry.id == bookmark.id)
+            .ok_or(LibraryError::NotFound)?;
+        *existing = Bookmark {
+            title: clean_text(&bookmark.title, 300),
+            folder: bookmark.folder
+                .map(|value| clean_text(&value, 120))
+                .filter(|value| !value.is_empty()),
+            ..bookmark
+        };
+        Ok(())
+    }
+
     pub fn remove(&mut self, id: &str) -> Result<Bookmark, LibraryError> {
         let index = self
             .0
@@ -128,6 +144,29 @@ mod tests {
             unsafe_store.validate_and_normalize(),
             Err(LibraryError::InvalidUrl)
         );
+    }
+
+    #[test]
+    fn update_preserves_order_and_rejects_invalid_changes() {
+        let mut store = BookmarkStore::default();
+        let original = Bookmark {
+            id: "one".into(), title: "Original".into(),
+            url: "https://example.com/".into(), folder: None,
+        };
+        store.add(original.clone()).unwrap();
+        let mut edited = original.clone();
+        edited.url = "javascript:alert(1)".into();
+        assert_eq!(store.update(edited), Err(LibraryError::InvalidUrl));
+        assert_eq!(store.as_slice()[0], original);
+        let mut edited = original.clone();
+        edited.title = "  Updated  ".into();
+        edited.folder = Some("  Work  ".into());
+        store.update(edited).unwrap();
+        assert_eq!(store.as_slice()[0].title, "Updated");
+        assert_eq!(store.as_slice()[0].folder.as_deref(), Some("Work"));
+        let mut missing = original;
+        missing.id = "missing".into();
+        assert_eq!(store.update(missing), Err(LibraryError::NotFound));
     }
 
     #[test]
