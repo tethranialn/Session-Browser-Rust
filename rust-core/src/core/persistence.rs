@@ -249,7 +249,7 @@ mod tests {
         atomic_write_json(&file, &state("latest")).unwrap();
 
         let (restored, source): (State, JsonRecoverySource) =
-            read_json_with_backup_source_validated(&file, |candidate| {
+            read_json_with_backup_source_validated::<State, _>(&file, |candidate| {
                 if candidate.tabs.iter().any(|tab| tab == "latest") {
                     Err("test state rejected".to_owned())
                 } else {
