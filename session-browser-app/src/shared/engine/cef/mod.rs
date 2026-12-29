@@ -1,6 +1,7 @@
 //! Chromium Embedded Framework integration.
 mod client;
 mod display;
+mod download;
 mod handler;
 mod lifecycle;
 mod load;

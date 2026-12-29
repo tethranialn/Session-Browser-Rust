@@ -1,5 +1,6 @@
 use super::{
-    display::SessionDisplayHandler, handler::SessionHandler, lifecycle::SessionLifecycleHandler,
+    display::SessionDisplayHandler, download::SessionDownloadHandler, handler::SessionHandler,
+    lifecycle::SessionLifecycleHandler,
     load::SessionLoadHandler, navigation::SessionNavigationRequestHandler,
 };
 use cef::*;
@@ -17,6 +18,13 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(SessionNavigationRequestHandler::new(
                 self.navigation_policy.clone(),
+            ))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(SessionDownloadHandler::new(
+                self.inner.clone(),
+                Arc::new(Mutex::new(Default::default())),
             ))
         }
 

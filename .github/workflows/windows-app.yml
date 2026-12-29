@@ -313,7 +313,7 @@ jobs:
           }
 
       - name: Publish Windows prerelease
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

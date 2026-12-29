@@ -7,6 +7,52 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const MAX_DOWNLOADS: usize = 2_000;
+const MAX_DOWNLOAD_FILE_NAME_CHARS: usize = 180;
+
+/// Convert a CEF/server-suggested name into a safe, portable leaf filename.
+/// Path components are discarded and Windows-reserved characters/device names
+/// are normalized before the value is used as a destination.
+pub fn sanitize_download_file_name(value: &str) -> String {
+    let leaf = value.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut cleaned = leaf
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .take(MAX_DOWNLOAD_FILE_NAME_CHARS)
+        .collect::<String>();
+    cleaned = cleaned.trim_matches([' ', '.']).to_owned();
+
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return "download".to_owned();
+    }
+
+    let stem = cleaned
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+    let reserved_device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+            })
+        });
+    if reserved_device {
+        cleaned.insert(0, '_');
+    }
+    cleaned
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,7 +102,7 @@ impl DownloadStore {
                 return Err(LibraryError::DuplicateId);
             }
             let file_name = clean_text(&record.file_name, 240);
-            if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+            if file_name.is_empty() || sanitize_download_file_name(&file_name) != file_name {
                 return Err(LibraryError::InvalidRecord);
             }
             record.file_name = file_name;
@@ -68,7 +114,7 @@ impl DownloadStore {
         validate_record_id(&record.id)?;
         validate_web_url(&record.url)?;
         let file_name = clean_text(&record.file_name, 240);
-        if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+        if file_name.is_empty() || sanitize_download_file_name(&file_name) != file_name {
             return Err(LibraryError::InvalidRecord);
         }
         let mut record = record;
@@ -131,6 +177,25 @@ mod tests {
         assert_eq!(
             duplicates.validate_and_normalize(),
             Err(LibraryError::DuplicateId)
+        );
+    }
+
+    #[test]
+    fn suggested_names_are_reduced_to_safe_portable_file_names() {
+        assert_eq!(
+            sanitize_download_file_name("../../report.pdf"),
+            "report.pdf"
+        );
+        assert_eq!(sanitize_download_file_name(r"..\..\CON.txt"), "_CON.txt");
+        assert_eq!(
+            sanitize_download_file_name("bad:name?.zip"),
+            "bad_name_.zip"
+        );
+        assert_eq!(sanitize_download_file_name("   ...   "), "download");
+        assert_eq!(sanitize_download_file_name("LPT9.log"), "_LPT9.log");
+        assert_eq!(
+            sanitize_download_file_name("safe-name.txt"),
+            "safe-name.txt"
         );
     }
 
