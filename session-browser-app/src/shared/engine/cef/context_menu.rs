@@ -42,10 +42,6 @@ fn allowed_download_url(
     let Some(context) = context.as_ref() else {
         return false;
     };
-    if context.is_anonymous_tab(tab_id) {
-        // Anonymous downloads are allowed; their metadata is not persisted.
-        return true;
-    }
     let Ok(policy) = context.navigation_policy(tab_id) else {
         return false;
     };

@@ -62,10 +62,6 @@ impl SessionHandler {
         let Some(context) = context.as_ref() else {
             return false;
         };
-        if context.is_anonymous_tab(tab_id) {
-            // Anonymous browsing still permits downloads; only metadata is ephemeral.
-            return true;
-        }
         let Ok(policy) = context.navigation_policy(tab_id) else {
             return false;
         };
