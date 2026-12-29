@@ -15,4 +15,4 @@ pub use backup::{
 pub use bookmarks::{Bookmark, BookmarkStore};
 pub use downloads::{DownloadRecord, DownloadStatus, DownloadStore};
 pub use history::{HistoryEntry, HistoryStore};
-pub use library::{BrowserLibrary, LibraryError};
+pub use library::{BrowserLibrary, LibraryError, LibrarySuggestion};
