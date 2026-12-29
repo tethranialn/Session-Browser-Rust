@@ -134,11 +134,19 @@ impl SessionContext {
         let title = title.into();
         self.workspace
             .update_tab_navigation(tab_id, Some(url.clone()), title.clone())?;
-        self.persisted_state
-            .library
-            .history
-            .record(&url, &title, visited_at)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("invalid history entry: {error:?}")))?;
+        // Anonymous tabs must not leave their URLs or titles in the durable
+        // history, even though their in-memory navigation metadata is updated.
+        let anonymous = self
+            .workspace
+            .tab(tab_id)
+            .is_some_and(|tab| tab.identity.anonymous);
+        if !anonymous {
+            self.persisted_state
+                .library
+                .history
+                .record(&url, &title, visited_at)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("invalid history entry: {error:?}")))?;
+        }
         self.save()
     }
 
