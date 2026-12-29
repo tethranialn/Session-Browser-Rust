@@ -37,7 +37,7 @@ jobs:
       - name: Format Rust core
         run: cargo fmt --manifest-path rust-core/Cargo.toml --all
       - name: Persist rustfmt changes on Sliced
-        if: github.ref == 'refs/heads/Sliced'
+        if: github.ref == 'refs/heads/Sliced' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           if ! git diff --quiet -- rust-core; then
