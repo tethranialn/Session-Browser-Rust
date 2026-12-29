@@ -102,7 +102,7 @@ impl DownloadStore {
                 return Err(LibraryError::DuplicateId);
             }
             let file_name = clean_text(&record.file_name, 240);
-            if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+            if file_name.is_empty() || sanitize_download_file_name(&file_name) != file_name {
                 return Err(LibraryError::InvalidRecord);
             }
             record.file_name = file_name;
@@ -114,7 +114,7 @@ impl DownloadStore {
         validate_record_id(&record.id)?;
         validate_web_url(&record.url)?;
         let file_name = clean_text(&record.file_name, 240);
-        if file_name.is_empty() || file_name.contains('/') || file_name.contains('\\') {
+        if file_name.is_empty() || sanitize_download_file_name(&file_name) != file_name {
             return Err(LibraryError::InvalidRecord);
         }
         let mut record = record;
