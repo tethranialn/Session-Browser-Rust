@@ -10,6 +10,13 @@ on:
       - "session-browser-app/**"
       - "packaging/**"
       - ".github/workflows/windows-app.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "rust-core/**"
+      - "session-browser-app/**"
+      - "packaging/**"
+      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 permissions:
@@ -258,7 +265,27 @@ jobs:
             "/DIR=$testInstall",
             "/LOG=$installLog"
           )
-          $installProcess = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
+          Write-Host "Installing the generated browser package into $testInstall"
+          $installProcess = Start-Process -FilePath $installer -ArgumentList $installArgs -PassThru
+          # Never let a silent installer hang a hosted runner indefinitely
+          # (for example, if an unexpected Windows dialog blocks setup).
+          if (-not $installProcess.WaitForExit(180000)) {
+            try {
+              $installProcess.Kill($true)
+              $installProcess.WaitForExit()
+            } catch {
+              Write-Warning "Could not terminate the timed-out installer process tree: $_"
+            }
+            if (Test-Path $installLog) {
+              Write-Host "Installer log ($installLog):"
+              Get-Content $installLog -Tail 160
+            } else {
+              Write-Warning "Inno Setup did not create its requested log file."
+            }
+            throw "The generated installer did not finish within 180 seconds."
+          }
+
+          $installProcess.Refresh()
           if ($installProcess.ExitCode -ne 0) {
             if (Test-Path $installLog) {
               Write-Host "Installer log ($installLog):"
@@ -274,13 +301,16 @@ jobs:
             throw "Installed browser executable was not found: $app"
           }
 
+          Write-Host "Launching the installed browser for the startup smoke test"
           $process = Start-Process -FilePath $app -PassThru
-          Start-Sleep -Seconds 20
-          $process.Refresh()
-          if ($process.HasExited) {
-            throw "Installed Session Browser exited during startup smoke test (exit code $($process.ExitCode))."
+          try {
+            # A healthy browser remains alive for the full observation window.
+            if ($process.WaitForExit(20000)) {
+              throw "Installed Session Browser exited during startup smoke test (exit code $($process.ExitCode))."
+            }
+          } finally {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
           }
-          Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 
       - name: Publish Windows prerelease
         if: github.ref == 'refs/heads/main'

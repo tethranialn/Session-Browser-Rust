@@ -4,6 +4,7 @@ use super::{
     validation::{clean_text, validate_web_url},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const MAX_HISTORY: usize = 10_000;
 
@@ -23,8 +24,30 @@ impl HistoryStore {
     pub fn as_slice(&self) -> &[HistoryEntry] {
         &self.0
     }
+
+    /// Validate deserialized history and restore newest-first ordering.
+    pub fn validate_and_normalize(&mut self) -> Result<(), LibraryError> {
+        if self.0.len() > MAX_HISTORY {
+            return Err(LibraryError::LimitReached);
+        }
+        let mut urls = BTreeSet::new();
+        for entry in &mut self.0 {
+            validate_web_url(&entry.url)?;
+            if entry.visited_at < 0 || !urls.insert(entry.url.clone()) {
+                return Err(LibraryError::InvalidRecord);
+            }
+            entry.title = clean_text(&entry.title, 300);
+        }
+        self.0
+            .sort_by_key(|entry| std::cmp::Reverse(entry.visited_at));
+        Ok(())
+    }
+
     pub fn record(&mut self, url: &str, title: &str, visited_at: i64) -> Result<(), LibraryError> {
         validate_web_url(url)?;
+        if visited_at < 0 {
+            return Err(LibraryError::InvalidRecord);
+        }
         if let Some(existing) = self.0.iter_mut().find(|entry| entry.url == url) {
             existing.title = clean_text(title, 300);
             existing.visited_at = visited_at;
@@ -62,6 +85,37 @@ impl HistoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deserialized_history_rejects_invalid_urls_negative_timestamps_and_duplicates() {
+        let mut invalid_url: HistoryStore = serde_json::from_value(serde_json::json!([
+            {"url":"file:///etc/passwd","title":"File","visited_at":1}
+        ]))
+        .unwrap();
+        assert_eq!(
+            invalid_url.validate_and_normalize(),
+            Err(LibraryError::InvalidUrl)
+        );
+
+        let mut negative_timestamp: HistoryStore = serde_json::from_value(serde_json::json!([
+            {"url":"https://example.com/","title":"Example","visited_at":-1}
+        ]))
+        .unwrap();
+        assert_eq!(
+            negative_timestamp.validate_and_normalize(),
+            Err(LibraryError::InvalidRecord)
+        );
+
+        let mut duplicate_urls: HistoryStore = serde_json::from_value(serde_json::json!([
+            {"url":"https://example.com/","title":"First","visited_at":1},
+            {"url":"https://example.com/","title":"Second","visited_at":2}
+        ]))
+        .unwrap();
+        assert_eq!(
+            duplicate_urls.validate_and_normalize(),
+            Err(LibraryError::InvalidRecord)
+        );
+    }
+
     #[test]
     fn history_updates_duplicate_urls_and_returns_recent_suggestions() {
         let mut store = HistoryStore::default();

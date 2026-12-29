@@ -26,6 +26,28 @@ impl BookmarkStore {
     pub fn as_slice(&self) -> &[Bookmark] {
         &self.0
     }
+
+    /// Validate records loaded from disk and normalize display-only text.
+    pub fn validate_and_normalize(&mut self) -> Result<(), LibraryError> {
+        if self.0.len() > MAX_BOOKMARKS {
+            return Err(LibraryError::LimitReached);
+        }
+        let mut ids = BTreeSet::new();
+        for bookmark in &mut self.0 {
+            validate_record_id(&bookmark.id)?;
+            validate_web_url(&bookmark.url)?;
+            if !ids.insert(bookmark.id.clone()) {
+                return Err(LibraryError::DuplicateId);
+            }
+            bookmark.title = clean_text(&bookmark.title, 300);
+            bookmark.folder = bookmark
+                .folder
+                .take()
+                .map(|value| clean_text(&value, 120))
+                .filter(|value| !value.is_empty());
+        }
+        Ok(())
+    }
     pub fn add(&mut self, bookmark: Bookmark) -> Result<(), LibraryError> {
         validate_record_id(&bookmark.id)?;
         validate_web_url(&bookmark.url)?;
@@ -78,6 +100,36 @@ impl BookmarkStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deserialized_bookmarks_are_validated_and_normalized() {
+        let mut store: BookmarkStore = serde_json::from_value(serde_json::json!([
+            {
+                "id": "bookmark_one",
+                "title": "  Example\n",
+                "url": "https://example.com/",
+                "folder": "  Work  "
+            }
+        ]))
+        .unwrap();
+        store.validate_and_normalize().unwrap();
+        assert_eq!(store.as_slice()[0].title, "Example");
+        assert_eq!(store.as_slice()[0].folder.as_deref(), Some("Work"));
+
+        let mut unsafe_store: BookmarkStore = serde_json::from_value(serde_json::json!([
+            {
+                "id": "bookmark_bad",
+                "title": "Unsafe",
+                "url": "javascript:alert(1)",
+                "folder": null
+            }
+        ]))
+        .unwrap();
+        assert_eq!(
+            unsafe_store.validate_and_normalize(),
+            Err(LibraryError::InvalidUrl)
+        );
+    }
+
     #[test]
     fn bookmarks_reject_unsafe_urls_and_reorder_without_loss() {
         let mut store = BookmarkStore::default();
