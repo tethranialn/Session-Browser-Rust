@@ -52,6 +52,7 @@ wrap_client! {
             Some(SessionKeyboardHandler::new(
                 self.session_context.clone(),
                 self.tab_id.clone(),
+                self.start_page_url.clone(),
             ))
         }
     }

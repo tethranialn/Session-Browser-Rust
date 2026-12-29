@@ -23,6 +23,12 @@ enum BrowserShortcut {
     GoForward,
     Reload,
     ReloadWithoutCache,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Print,
+    Home,
+    OpenDownloads,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -37,14 +43,58 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
 
     match key {
         68 if primary => Some(BrowserShortcut::ToggleBookmark), // D
-        37 if alt => Some(BrowserShortcut::GoBack),            // Left
-        39 if alt => Some(BrowserShortcut::GoForward),          // Right
+        37 if alt => Some(BrowserShortcut::GoBack), // Left
+        39 if alt => Some(BrowserShortcut::GoForward), // Right
         82 if primary && shift => Some(BrowserShortcut::ReloadWithoutCache), // Shift+R
-        82 if primary => Some(BrowserShortcut::Reload),         // R
+        82 if primary => Some(BrowserShortcut::Reload), // R
         116 if shift => Some(BrowserShortcut::ReloadWithoutCache), // Shift+F5
-        116 => Some(BrowserShortcut::Reload),                  // F5
+        116 => Some(BrowserShortcut::Reload), // F5
+        187 | 107 if primary => Some(BrowserShortcut::ZoomIn), // Plus / numpad +
+        189 | 109 if primary => Some(BrowserShortcut::ZoomOut), // Minus / numpad -
+        48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
+        80 if primary => Some(BrowserShortcut::Print), // P
+        36 if alt => Some(BrowserShortcut::Home), // Home
+        74 if primary => Some(BrowserShortcut::OpenDownloads), // J
         _ => None,
     }
+}
+
+fn zoom_page(browser: &Browser, command: ZoomCommand) {
+    if let Some(host) = browser.host() {
+        if host.can_zoom(command) != 0 {
+            host.zoom(command);
+        }
+    }
+}
+
+fn open_downloads_directory() -> std::io::Result<()> {
+    use std::{fs, process::Command};
+
+    let directory = crate::shared::storage::application_data_dir()?.join("Downloads");
+    fs::create_dir_all(&directory)?;
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("explorer.exe");
+        command.arg(&directory);
+        command
+    };
+
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(&directory);
+        command
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(&directory);
+        command
+    };
+
+    command.spawn().map(|_| ())
 }
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
@@ -62,6 +112,7 @@ wrap_input_handler! {
     pub(super) struct SessionKeyboardHandler {
         session_context: Arc<Mutex<Option<SessionContext>>>,
         tab_id: String,
+        start_page_url: String,
     }
 
     impl InputHandler {
@@ -96,6 +147,25 @@ wrap_input_handler! {
                 }
                 BrowserShortcut::Reload => browser.reload(),
                 BrowserShortcut::ReloadWithoutCache => browser.reload_ignore_cache(),
+                BrowserShortcut::ZoomIn => zoom_page(browser, ZoomCommand::IN),
+                BrowserShortcut::ZoomOut => zoom_page(browser, ZoomCommand::OUT),
+                BrowserShortcut::ZoomReset => zoom_page(browser, ZoomCommand::RESET),
+                BrowserShortcut::Print => {
+                    if let Some(host) = browser.host() {
+                        host.print();
+                    }
+                }
+                BrowserShortcut::Home => {
+                    if let Some(frame) = browser.main_frame() {
+                        let url = CefString::from(self.start_page_url.as_str());
+                        frame.load_url(Some(&url));
+                    }
+                }
+                BrowserShortcut::OpenDownloads => {
+                    if let Err(error) = open_downloads_directory() {
+                        eprintln!("Failed to open the downloads directory: {error}");
+                    }
+                }
                 BrowserShortcut::ToggleBookmark => {
                     let Some(frame) = browser.main_frame() else {
                         return 1;
@@ -170,6 +240,30 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(116, 0)),
             Some(BrowserShortcut::Reload)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(187, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ZoomIn)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(189, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::ZoomOut)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(48, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::ZoomReset)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(80, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::Print)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(36, MODIFIER_ALT)),
+            Some(BrowserShortcut::Home)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(74, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::OpenDownloads)
         );
     }
 
