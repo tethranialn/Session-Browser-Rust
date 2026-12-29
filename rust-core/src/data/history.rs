@@ -64,15 +64,15 @@ impl HistoryStore {
         Ok(())
     }
     pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&HistoryEntry> {
-        let query = query.trim().to_ascii_lowercase();
+        let query = query.trim().to_lowercase();
         if query.is_empty() {
             return Vec::new();
         }
         self.0
             .iter()
             .filter(|entry| {
-                entry.url.to_ascii_lowercase().contains(&query)
-                    || entry.title.to_ascii_lowercase().contains(&query)
+                entry.url.to_lowercase().contains(&query)
+                    || entry.title.to_lowercase().contains(&query)
             })
             .take(limit.min(20))
             .collect()
@@ -125,6 +125,15 @@ mod tests {
             duplicate_urls.validate_and_normalize(),
             Err(LibraryError::InvalidRecord)
         );
+    }
+
+    #[test]
+    fn suggestions_match_unicode_titles_without_case_sensitivity() {
+        let mut store = HistoryStore::default();
+        store.record("https://example.com/", "Новости Москвы", 1).unwrap();
+        assert_eq!(store.suggestions("МОСКВЫ", 5).len(), 1);
+        assert!(store.suggestions("  ", 5).is_empty());
+        assert!(store.suggestions("Новости", 0).is_empty());
     }
 
     #[test]
