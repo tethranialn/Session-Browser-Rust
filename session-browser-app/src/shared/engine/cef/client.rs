@@ -24,7 +24,7 @@ wrap_client! {
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(SessionDownloadHandler::new(
                 self.inner.clone(),
-                Mutex::new(Default::default()),
+                Arc::new(Mutex::new(Default::default())),
             ))
         }
 
