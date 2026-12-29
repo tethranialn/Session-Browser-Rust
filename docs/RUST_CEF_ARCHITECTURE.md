@@ -105,6 +105,33 @@ allows the exact bundled start page and validates other top-level navigations
 against the tab's group policy. This adapter code still needs a successful
 Windows build and runtime smoke test.
 
+## Rust implementation layout and parity status
+
+The `Sliced` branch applies the same responsibility-based separation to the Rust port:
+
+```text
+rust-core/src/
+  core/       settings, security, persistence, versioned state
+  sessions/   partition identities, cookies, site permissions
+  tabs/       groups, tabs, snapshots, layout, shortcuts, context menus
+  data/       accounts, bookmarks, history, downloads, backup formats
+  features/   AI catalogue, sidebar/player state, extension manifest
+session-browser-app/src/shared/
+  application.rs
+  engine/cef/
+  sessions/
+  storage/
+  data/
+  features/
+  ui/
+```
+
+Current Rust coverage includes profile identity, default-deny permission records, cookie bundle validation, URL policy, workspace lifecycle/restore, layout and context menu models, settings normalization, account metadata, bookmark/history/download stores, backup package validation, encrypted state/account backup and atomic state recovery. The app adapter persists selected-tab navigation and history and restores the last regular tab.
+
+The CEF Views BrowserView native toolbar is configured as the initial navigation toolbar. The typed tab strip is currently a presentation model: the UI does not yet create/switch/close multiple BrowserViews. Permission decisions, downloads, bookmarks and sidebar/player models also still need their complete native CEF event and UI wiring. Chromium profile-directory backup/restore and an OS-backed secret vault are not implemented. Do not describe those features as complete until their adapters and tests exist.
+
+The `Sliced` branch is development-only. It runs the core and Windows app CI, including application unit tests and an installer startup smoke test, but it does not publish releases.
+
 ## Browser runtime choice and security gate
 
 A Tauri 3 CEF runtime was evaluated as a possible way to reduce the amount of

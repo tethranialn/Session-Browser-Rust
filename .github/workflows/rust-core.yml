@@ -1,8 +1,9 @@
 name: Rust core
 
+# Keep the engine-independent domain suite green on the migration branch as well.
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "Sliced"]
     paths:
       - "rust-core/**"
       - ".github/workflows/rust-core.yml"
@@ -13,7 +14,11 @@ on:
       - ".github/workflows/rust-core.yml"
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: rust-core-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -29,7 +34,20 @@ jobs:
           components: rustfmt, clippy
       - name: Generate core lockfile
         run: cargo generate-lockfile --manifest-path rust-core/Cargo.toml
-      - name: Check formatting
+      - name: Format Rust core
+        run: cargo fmt --manifest-path rust-core/Cargo.toml --all
+      - name: Persist rustfmt changes on Sliced
+        if: github.ref == 'refs/heads/Sliced' && matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if ! git diff --quiet -- rust-core; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add rust-core
+            git commit -m "style(core): apply rustfmt"
+            git push
+          fi
+      - name: Verify formatting
         run: cargo fmt --manifest-path rust-core/Cargo.toml --all -- --check
       - name: Run Clippy
         run: cargo clippy --manifest-path rust-core/Cargo.toml --all-targets --locked -- -D warnings

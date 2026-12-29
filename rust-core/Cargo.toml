@@ -3,7 +3,7 @@ name = "session-browser-core"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "Engine-independent domain rules for the Session Browser Rust migration"
+description = "Engine-independent domain rules and persistence primitives for Session Browser"
 publish = false
 
 [lib]
@@ -11,6 +11,10 @@ path = "src/lib.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+aes-gcm = "0.10"
+rand = "0.8"
+scrypt = "0.11"
 
 [dev-dependencies]
-serde_json = "1"

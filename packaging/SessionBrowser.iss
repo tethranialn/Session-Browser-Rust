@@ -1,4 +1,4 @@
-#define AppName "{{session::browser} [R]"
+#define AppName "Session Browser [R]"
 #ifndef AppVersion
   #define AppVersion "0.1.0-alpha.0"
 #endif

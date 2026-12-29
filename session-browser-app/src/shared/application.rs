@@ -4,10 +4,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{branding, resources, session_context::SessionContext, simple_handler::*};
+use super::{
+    engine::cef::{SessionBrowserClient, SessionHandler},
+    sessions::SessionContext,
+    ui::{branding, resources},
+};
 
 wrap_window_delegate! {
-    struct SimpleWindowDelegate {
+    struct SessionWindowDelegate {
         browser_view: RefCell<Option<BrowserView>>,
         runtime_style: RuntimeStyle,
         initial_show_state: ShowState,
@@ -70,7 +74,7 @@ wrap_window_delegate! {
 }
 
 wrap_browser_view_delegate! {
-    struct SimpleBrowserViewDelegate {
+    struct SessionBrowserViewDelegate {
         runtime_style: RuntimeStyle,
     }
 
@@ -85,7 +89,7 @@ wrap_browser_view_delegate! {
         ) -> i32 {
             // Create a new top-level Window for the popup. It will show itself after
             // creation.
-            let mut window_delegate = SimpleWindowDelegate::new(
+            let mut window_delegate = SessionWindowDelegate::new(
                 RefCell::new(popup_browser_view.cloned()),
                 self.runtime_style,
                 ShowState::NORMAL,
@@ -99,21 +103,34 @@ wrap_browser_view_delegate! {
         fn browser_runtime_style(&self) -> RuntimeStyle {
             self.runtime_style
         }
+
+        fn chrome_toolbar_type(
+            &self,
+            _browser_view: Option<&mut BrowserView>,
+        ) -> ChromeToolbarType {
+            // CEF supplies its native navigation toolbar only for Chrome style.
+            // Alloy uses its own Views integration and must not request it.
+            if self.runtime_style == RuntimeStyle::ALLOY {
+                ChromeToolbarType::NONE
+            } else {
+                ChromeToolbarType::NORMAL
+            }
+        }
     }
 }
 
 wrap_app! {
-    pub struct SimpleApp;
+    pub struct SessionApp;
 
     impl App {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(SimpleBrowserProcessHandler::new(Arc::new(Mutex::new(None))))
+            Some(SessionBrowserProcessHandler::new(Arc::new(Mutex::new(None))))
         }
     }
 }
 
 wrap_browser_process_handler! {
-    struct SimpleBrowserProcessHandler {
+    struct SessionBrowserProcessHandler {
         session_context: Arc<Mutex<Option<SessionContext>>>,
     }
 
@@ -131,10 +148,9 @@ wrap_browser_process_handler! {
                 RuntimeStyle::DEFAULT
             };
 
-            // Create the initial workspace and profile-backed CEF request
-            // context. Clone the CEF wrapper so the workspace borrow can end
-            // before the per-tab client is created.
-            let mut request_context = {
+            // Restore the workspace and profile-backed CEF context. The first
+            // saved regular tab is activated; anonymous tabs are never restored.
+            let (mut request_context, active_tab_id, saved_url, open_start_page) = {
                 let mut session_context = self
                     .session_context
                     .lock()
@@ -146,19 +162,28 @@ wrap_browser_process_handler! {
                     );
                 }
 
-                session_context
+                let session_context = session_context
                     .as_mut()
-                    .expect("{session::browser} [R] workspace is unavailable")
-                    .context_for_tab("tab_main")
+                    .expect("{session::browser} [R] workspace is unavailable");
+                let active_tab_id = session_context
+                    .active_tab_id()
+                    .expect("The restored workspace has no active startup tab")
+                    .to_owned();
+                let saved_url = session_context.tab_url(&active_tab_id).map(str::to_owned);
+                let open_start_page = session_context.settings().open_start_page_on_startup;
+                let request_context = session_context
+                    .context_for_tab(&active_tab_id)
                     .expect("Failed to create the initial CEF request context")
-                    .clone()
+                    .clone();
+                (request_context, active_tab_id, saved_url, open_start_page)
             };
 
-            // One shared browser lifecycle handler can serve multiple browser
-            // clients; each client receives its own tab/group navigation policy.
-            let _handler = SimpleHandler::new(use_alloy_style);
+            // One shared browser lifecycle handler serves all CEF clients and
+            // flushes durable state after the final browser window closes.
+            let _handler =
+                SessionHandler::new(use_alloy_style, self.session_context.clone());
             let mut client = self
-                .client_for_tab("tab_main")
+                .client_for_tab(&active_tab_id)
                 .expect("Failed to create the initial CEF client");
 
             // Specify CEF browser settings here.
@@ -169,21 +194,26 @@ wrap_browser_process_handler! {
             let command_line_url =
                 CefString::from(&command_line.switch_value(Some(&CefString::from("url"))))
                     .to_string();
-            let url = if command_line_url.is_empty() {
+            let url = if !command_line_url.is_empty() {
+                command_line_url
+            } else if let Some(saved_url) = saved_url {
+                saved_url
+            } else if open_start_page {
                 resources::start_page_url()
             } else {
-                command_line_url
+                "about:blank".to_owned()
             };
             let url = CefString::from(url.as_str());
 
-            // Views is enabled by default (add `--use-native` to disable).
-            let use_views = command_line.has_switch(Some(&CefString::from("use-native"))) != 0;
+            // CEF Views is the default so the native BrowserView toolbar is
+            // available. Pass `--use-native` to use the platform host window.
+            let use_views = command_line.has_switch(Some(&CefString::from("use-native"))) == 0;
 
             // If using Views create the browser using the Views framework, otherwise
             // create the browser using the native platform framework.
             if use_views {
                 // Create the BrowserView.
-                let mut delegate = SimpleBrowserViewDelegate::new(runtime_style);
+                let mut delegate = SessionBrowserViewDelegate::new(runtime_style);
                 let browser_view = browser_view_create(
                     Some(&mut client),
                     Some(&url),
@@ -208,7 +238,7 @@ wrap_browser_process_handler! {
                 };
 
                 // Create the Window. It will show itself after creation.
-                let mut delegate = SimpleWindowDelegate::new(
+                let mut delegate = SessionWindowDelegate::new(
                     RefCell::new(browser_view),
                     runtime_style,
                     initial_show_state,
@@ -222,7 +252,7 @@ wrap_browser_process_handler! {
                 };
 
                 #[cfg(target_os = "windows")]
-                let window_info = window_info.set_as_popup(Default::default(), "cefsimple");
+                let window_info = window_info.set_as_popup(Default::default(), "SessionBrowserRust");
 
                 browser_host_create_browser(
                     Some(&window_info),
@@ -238,11 +268,11 @@ wrap_browser_process_handler! {
     }
 }
 
-impl SimpleBrowserProcessHandler {
+impl SessionBrowserProcessHandler {
     fn client_for_tab(&self, tab_id: &str) -> Option<Client> {
         let session_context = self.session_context.lock().ok()?;
         let navigation_policy = session_context.as_ref()?.navigation_policy(tab_id).ok()?;
-        let handler = SimpleHandler::instance()?;
-        Some(SimpleHandlerClient::new(handler, navigation_policy))
+        let handler = SessionHandler::instance()?;
+        Some(SessionBrowserClient::new(handler, navigation_policy, tab_id.to_owned()))
     }
 }

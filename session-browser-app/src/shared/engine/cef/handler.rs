@@ -1,0 +1,268 @@
+use super::{
+    platform::{platform_show_window, platform_title_change},
+    tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
+};
+use crate::shared::{sessions::SessionContext, ui::branding};
+use cef::*;
+use std::{
+    sync::{Arc, Mutex, OnceLock, Weak},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn get_data_uri(data: &[u8], mime_type: &str) -> String {
+    let data = CefString::from(&base64_encode(Some(data)));
+    let uri = CefString::from(&uriencode(Some(&data), 0)).to_string();
+    format!("data:{mime_type};base64,{uri}")
+}
+
+static SESSION_HANDLER_INSTANCE: OnceLock<Weak<Mutex<SessionHandler>>> = OnceLock::new();
+
+pub struct SessionHandler {
+    is_alloy_style: bool,
+    browser_list: Vec<Browser>,
+    is_closing: bool,
+    weak_self: Weak<Mutex<Self>>,
+    session_context: Arc<Mutex<Option<SessionContext>>>,
+}
+
+impl SessionHandler {
+    pub fn instance() -> Option<Arc<Mutex<Self>>> {
+        SESSION_HANDLER_INSTANCE
+            .get()
+            .and_then(|weak| weak.upgrade())
+    }
+
+    pub fn new(
+        is_alloy_style: bool,
+        session_context: Arc<Mutex<Option<SessionContext>>>,
+    ) -> Arc<Mutex<Self>> {
+        Arc::new_cyclic(|weak| {
+            if let Err(instance) = SESSION_HANDLER_INSTANCE.set(weak.clone()) {
+                assert_eq!(instance.strong_count(), 0, "Replacing a viable instance");
+            }
+
+            Mutex::new(Self {
+                is_alloy_style,
+                browser_list: Vec::new(),
+                is_closing: false,
+                weak_self: weak.clone(),
+                session_context,
+            })
+        })
+    }
+
+    pub(super) fn on_title_change(
+        &mut self,
+        browser: Option<&mut Browser>,
+        title: Option<&CefString>,
+        tab_id: &str,
+    ) {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        let title = title.map(CefString::to_string).unwrap_or_default();
+        let mut browser = browser.cloned();
+
+        // Persist only ordinary web URLs. The bundled data: start page and
+        // engine error pages update the title without replacing the last URL.
+        let current_url = browser
+            .as_ref()
+            .and_then(|browser| browser.main_frame())
+            .map(|frame| CefString::from(&frame.url()).to_string());
+        if let Ok(mut session_context) = self.session_context.lock() {
+            if let Some(session_context) = session_context.as_mut() {
+                let update = current_url
+                    .as_deref()
+                    .and_then(|url| session_browser_core::core::security::parse_web_url(url).ok())
+                    .map(|url| {
+                        let visited_at = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                            .min(i64::MAX as u64) as i64;
+                        session_context.record_tab_navigation(
+                            tab_id,
+                            url.to_string(),
+                            title.clone(),
+                            visited_at,
+                        )
+                    })
+                    .unwrap_or_else(|| session_context.update_tab_title(tab_id, title.clone()));
+                if let Err(error) = update {
+                    eprintln!("Failed to persist {{session::browser}} [R] tab metadata: {error}");
+                }
+            }
+        }
+
+        let branded_title = branding::window_title(&title);
+        let branded_title = CefString::from(branded_title.as_str());
+
+        if let Some(browser_view) = browser_view_get_for_browser(browser.as_mut()) {
+            if let Some(window) = browser_view.window() {
+                window.set_title(Some(&branded_title));
+            }
+        } else {
+            // Apply the same suffix in native-window and Alloy modes on every
+            // supported desktop platform.
+            platform_title_change(browser.as_mut(), Some(&branded_title));
+        }
+    }
+
+    pub(super) fn on_after_created(&mut self, browser: Option<&mut Browser>) {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        let mut browser = browser.cloned().expect("Browser is None");
+
+        // Apply the product identity before the first page title notification.
+        let initial_title = CefString::from(branding::PRODUCT_TITLE);
+        platform_title_change(Some(&mut browser), Some(&initial_title));
+
+        // Sanity-check the configured runtime style.
+        assert_eq!(
+            browser.host().expect("BrowserHost is None").runtime_style(),
+            if self.is_alloy_style {
+                RuntimeStyle::ALLOY
+            } else {
+                RuntimeStyle::CHROME
+            }
+        );
+
+        // Add to the list of existing browsers.
+        self.browser_list.push(browser);
+    }
+
+    pub(super) fn do_close(&mut self, _browser: Option<&mut Browser>) -> bool {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        // Closing the main window requires special handling. See the DoClose()
+        // documentation in the CEF header for a detailed destription of this
+        // process.
+        if self.browser_list.len() == 1 {
+            // Set a flag to indicate that the window close should be allowed.
+            self.is_closing = true;
+        }
+
+        // Allow the close. For windowed browsers this will result in the OS close
+        // event being sent.
+        false
+    }
+
+    pub(super) fn on_before_close(&mut self, browser: Option<&mut Browser>) {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        // Remove from the list of existing browsers.
+        let mut browser = browser.cloned().expect("Browser is None");
+        if let Some(index) = self
+            .browser_list
+            .iter()
+            .position(move |elem| elem.is_same(Some(&mut browser)) != 0)
+        {
+            self.browser_list.remove(index);
+        }
+
+        if self.browser_list.is_empty() {
+            // Flush validated workspace/settings data before leaving the CEF loop.
+            if let Ok(mut session_context) = self.session_context.lock() {
+                if let Some(session_context) = session_context.as_mut() {
+                    if let Err(error) = session_context.save() {
+                        eprintln!("Failed to save {{session::browser}} [R] state: {error}");
+                    }
+                }
+            }
+
+            // All browser windows have closed. Quit the application message loop.
+            quit_message_loop();
+        }
+    }
+
+    pub(super) fn on_load_error(
+        &mut self,
+        _browser: Option<&mut Browser>,
+        frame: Option<&mut Frame>,
+        error_code: Errorcode,
+        error_text: Option<&CefString>,
+        failed_url: Option<&CefString>,
+    ) {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        // Allow Chrome to show the error page.
+        if !self.is_alloy_style {
+            return;
+        }
+
+        // Don't display an error for downloaded files.
+        let error_code = sys::cef_errorcode_t::from(error_code);
+        if error_code == sys::cef_errorcode_t::ERR_ABORTED {
+            return;
+        }
+        let error_code = error_code as i32;
+
+        let frame = frame.expect("Frame is None");
+
+        // Display a load error message using a data: URI.
+        let error_text = error_text.map(CefString::to_string).unwrap_or_default();
+        let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
+        let data = format!(
+            r#"
+            <html>
+                <body bgcolor="white">
+                    <h2>Failed to load URL {failed_url} with error {error_text} ({error_code}).</h2>
+                </body>
+            </html>
+            "#
+        );
+
+        let uri = get_data_uri(data.as_bytes(), "text/html");
+        let uri = CefString::from(uri.as_str());
+        frame.load_url(Some(&uri));
+    }
+
+    pub fn show_main_window(&mut self) {
+        let thread_id = ThreadId::UI;
+        if currently_on(thread_id) == 0 {
+            // Execute on the UI thread.
+            let this = self
+                .weak_self
+                .upgrade()
+                .expect("Weak reference to SessionHandler is None");
+            let mut task = ShowBrowserWindowTask::new(this);
+            post_task(thread_id, Some(&mut task));
+            return;
+        }
+
+        let Some(mut main_browser) = self.browser_list.first().cloned() else {
+            return;
+        };
+
+        if let Some(browser_view) = browser_view_get_for_browser(Some(&mut main_browser)) {
+            // Show the window using the Views framework.
+            if let Some(window) = browser_view.window() {
+                window.show();
+            }
+        } else if self.is_alloy_style {
+            platform_show_window(Some(&mut main_browser));
+        }
+    }
+
+    pub fn close_all_browsers(&mut self, force_close: bool) {
+        let thread_id = ThreadId::UI;
+        if currently_on(thread_id) == 0 {
+            // Execute on the UI thread.
+            let this = self
+                .weak_self
+                .upgrade()
+                .expect("Weak reference to SessionHandler is None");
+            let mut task = CloseBrowserWindowsTask::new(this, force_close);
+            post_task(thread_id, Some(&mut task));
+            return;
+        }
+
+        for browser in self.browser_list.iter() {
+            let browser_host = browser.host().expect("BrowserHost is None");
+            browser_host.close_browser(force_close.into());
+        }
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.is_closing
+    }
+}

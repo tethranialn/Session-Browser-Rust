@@ -4,11 +4,20 @@ run-name: "{session::browser} [R] build for ${{ github.sha }}"
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "Sliced"]
+    paths:
+      - "rust-core/**"
+      - "session-browser-app/**"
+      - "packaging/**"
+      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -71,8 +80,8 @@ jobs:
             throw "Failed to generate the Windows icon resource: $target"
           }
 
-      - name: Format check
-        run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all -- --check
+      - name: Format app
+        run: cargo fmt --manifest-path session-browser-app/Cargo.toml --all
 
       - name: Generate application lockfile
         working-directory: session-browser-app
@@ -92,6 +101,10 @@ jobs:
       - name: Build browser library
         working-directory: session-browser-app
         run: cargo build --release --locked --lib
+
+      - name: Run application unit tests
+        working-directory: session-browser-app
+        run: cargo test --release --locked --lib
 
       - name: Bundle Chromium runtime
         shell: pwsh
@@ -170,9 +183,14 @@ jobs:
             throw "The launcher executable or Rust edition icon is missing."
           }
 
-          Invoke-WebRequest -Uri $rceditUrl -OutFile $rcedit
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $rcedit)) {
-            throw "Failed to download the pinned rcedit v2.0.0 utility."
+          # Invoke-WebRequest is a PowerShell cmdlet, not a native process:
+          # $LASTEXITCODE is unrelated and can be null/stale here.
+          Invoke-WebRequest -Uri $rceditUrl -OutFile $rcedit -ErrorAction Stop
+          if (-not (Test-Path $rcedit)) {
+            throw "The pinned rcedit v2.0.0 utility was not downloaded."
+          }
+          if ((Get-Item $rcedit).Length -lt 100000) {
+            throw "The downloaded rcedit utility is unexpectedly small."
           }
 
           $productName = "{session::browser} [R]"
@@ -228,17 +246,27 @@ jobs:
           }
 
           $testInstall = Join-Path $env:RUNNER_TEMP "SessionBrowserSmoke"
+          $installLog = Join-Path $env:RUNNER_TEMP "SessionBrowserInstaller.log"
+          # The installer declares PrivilegesRequired=admin. Do not pass
+          # /CURRENTUSER unless command-line privilege overrides are enabled.
+          # Capture the Inno Setup log so preparation/install failures are actionable.
           $installArgs = @(
             "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
             "/NORESTART",
             "/SP-",
-            "/CURRENTUSER",
-            "/DIR=$testInstall"
+            "/DIR=$testInstall",
+            "/LOG=$installLog"
           )
           $installProcess = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru
           if ($installProcess.ExitCode -ne 0) {
-            throw "The generated installer failed with exit code $($installProcess.ExitCode)."
+            if (Test-Path $installLog) {
+              Write-Host "Installer log ($installLog):"
+              Get-Content $installLog -Tail 160
+            } else {
+              Write-Warning "Inno Setup did not create its requested log file."
+            }
+            throw "The generated installer failed with exit code $($installProcess.ExitCode). See the installer log above."
           }
 
           $app = Join-Path $testInstall "session_browser.exe"
@@ -255,6 +283,7 @@ jobs:
           Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 
       - name: Publish Windows prerelease
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

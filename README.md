@@ -1,38 +1,46 @@
 # {session::browser} [R] — Rust + Chromium
 
-Новая самостоятельная версия {session::browser} [R] на Rust и Chromium Embedded Framework (CEF). Electron-версия остаётся в отдельном репозитории: [tethranialn/Browser](https://github.com/tethranialn/Browser).
+Самостоятельная Rust-версия браузера на Chromium Embedded Framework (CEF). Оригинальный Electron-браузер остаётся в отдельном репозитории: [tethranialn/Browser](https://github.com/tethranialn/Browser).
 
-## Сайт и загрузка
+Разработка архитектурного разбиения и функционального переноса ведётся в ветке **`Sliced`**. Она не публикует релизы и не меняет production-ветку Rust-проекта.
 
-Страница проекта: [{session::browser} [R]](https://tethranialn.github.io/Session-Browser-Rust/).
+## Что уже реализовано
 
-Сайт автоматически находит самый новый GitHub Release, в котором есть Windows-установщик `Session-Browser-Rust-setup.exe). Пока такой файл не опубликован, кнопка загрузки остаётся выключенной.
+- Разделённое Rust-ядро: сессии и профили, группы и вкладки, настройки, безопасность, состояние, разрешения, аккаунты, закладки, история, загрузки и backup-модели.
+- Отдельные слои приложения: `application`, `engine/cef`, `sessions`, `storage`, `features`, `data` и `ui`.
+- Сохранение и восстановление workspace, вкладок, настроек, разрешений, аккаунтов и библиотечных метаданных. Некорректный state-файл не затирается пустым состоянием; используется проверка резервных копий.
+- Шифрованный экспорт/импорт состояния и метаданных аккаунтов. Парольные ciphertext включаются только по отдельному флагу. Данные профилей Chromium пока не входят в этот backup.
+- Раздельные CEF request contexts для изолированных профилей, общий контекст для обычной группы и непостоянный контекст для анонимных вкладок.
+- Навигационная политика HTTP(S), запрет URL credentials и ограничение изолированных групп по домену.
+- Стартовая страница, каталог AI-сервисов, модели полосы вкладок, адресной строки, контекстных меню, боковой панели и медиаплеера.
+- Отдельная визуальная идентичность Rust-сборки: другая иконка и суффикс `{session::browser} [R]` в названии окна и Windows-метаданных.
 
-## Текущий статус разработки
+## Что ещё не достигло паритета
 
-В репозитории есть:
-- независимое ядро Rust с правилами идентификации профилей и изоляции сессий;
-- политика навигации для обычных и изолированных групп;
-- первый нативный CEF/Chromium shell для Windows на основе официального `cefsimple` примера;
-- проверка GitHub Releases на наличие более новой версии при запуске, скачивание установщика и сверка SHA-256;
-- Windows pipeline, который собирает CEF runtime, готовит установщик, устанавливает и запускает его в smoke-тесте.
+Сохранение модели вкладок и групп уже реализовано, но полноценная интерактивная полоса вкладок с несколькими одновременно созданными CEF BrowserView ещё не подключена. CEF BrowserView использует встроенную навигационную панель; её поведение нужно подтвердить на реальном Windows runtime.
 
-**Первый Windows EXE пока не подтверждён успешной сборкой.** Пререлиз появится только после прохождения сборки, создания установщика и проверки запуска установленного приложения. Пока приложение — технический Chromium shell, а не полный функциональный порт Electron-версии: вкладки, адресная строка, группы и управление профилями ещё предстоит перенести.
+Модель разрешений реализована с default-deny, но запросы разрешений ещё не связаны с полноценными диалогами пользователя. Аналогично, история и загрузки имеют проверенные модели данных, но системный CEF download flow ещё не интегрирован. Backup пока сохраняет состояние и аккаунты, но не копирует live Chromium profile directories. OS-backed vault для секретов, полный AI Assistant, расширения и медиаплеер также остаются дальнейшими этапами.
 
-## Автоматические сборки
+## Проверки и сборки
 
-Каждый push в `main` запускает Windows x64 pipeline. Он публикует prerelease с установщиком и SHA-256 только после успешных проверок и smoke-теста. Сборки библиотеки без установщика не публикуются как prerelease.
+`rust-core` проверяется на Linux и Windows: rustfmt, Clippy и unit tests. Windows app pipeline собирает CEF, запускает app unit tests, готовит установщик, устанавливает его и выполняет smoke test запуска.
+
+**Успешная сборка и запуск установщика считаются подтверждёнными только после зелёного Windows Actions run со всеми этими шагами.** До этого установщик не публикуется. Ветка `Sliced` не создаёт GitHub Releases.
 
 ## Структура
 
-- `rust-core/` — ядро доменных правил, не зависящее от браузерного движка;
-- `session-browser-app/` — Windows-прототип приложения с CEF и проверкой обновлений;
-- `packaging/SessionBrowser.iss` — Inno Setup установщик Windows;
-- `docs/RUST_CEF_ARCHITECTURE.md` — аудит архитектуры и целевая архитектура Rust + CEF;
-- `docs/RUST_CEF_MIGRATION.md` — план переноса и этапы миграции;
-- `.github/workflows/rust-core.yml` — проверки Rust core на Linux и Windows;
-- `.github/workflows/windows-app.yml` — Windows сборка, установщик и prerelease;
-- `website/` — сайт проекта с динамической ссылкой на опубликованный установщик.
+- `rust-core/src/core/` — настройки, безопасность, persistence и versioned application state;
+- `rust-core/src/sessions/` — идентификаторы профилей, cookies и site permissions;
+- `rust-core/src/tabs/` — группы, вкладки, snapshots, layout, shortcuts и context-menu models;
+- `rust-core/src/data/` — accounts, bookmarks, history, downloads и backup packages;
+- `rust-core/src/features/` — AI, sidebar, player и extension manifest models;
+- `session-browser-app/src/shared/application.rs` — composition root и lifecycle приложения;
+- `session-browser-app/src/shared/engine/cef/` — CEF clients, callbacks и платформенные адаптеры;
+- `session-browser-app/src/shared/sessions/` — CEF contexts и профили;
+- `session-browser-app/src/shared/storage/` — файловое состояние и backup import/export;
+- `session-browser-app/src/shared/ui/` — UI-модели и брендированные ресурсы;
+- `packaging/SessionBrowser.iss` — Inno Setup;
+- `docs/RUST_CEF_ARCHITECTURE.md` — сравнение архитектуры с Electron и границы текущего порта.
 
 ## Проверка Rust core локально
 
@@ -44,7 +52,5 @@ cargo fmt --manifest-path rust-core/Cargo.toml --all -- --check
 cargo clippy --manifest-path rust-core/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --manifest-path rust-core/Cargo.toml --locked
 ```
-
-## Лицензия
 
 MIT. См. [LICENSE](LICENSE).
