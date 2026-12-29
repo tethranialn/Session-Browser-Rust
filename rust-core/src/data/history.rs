@@ -43,6 +43,18 @@ impl HistoryStore {
         Ok(())
     }
 
+    /// Update the display title for a previously visited URL without changing
+    /// its visit timestamp or its position in newest-first ordering.
+    pub fn update_title(&mut self, url: &str, title: &str) -> Result<bool, LibraryError> {
+        validate_web_url(url)?;
+        if let Some(entry) = self.0.iter_mut().find(|entry| entry.url == url) {
+            entry.title = clean_text(title, 300);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     pub fn record(&mut self, url: &str, title: &str, visited_at: i64) -> Result<(), LibraryError> {
         validate_web_url(url)?;
         if visited_at < 0 {
@@ -154,6 +166,26 @@ mod tests {
         assert_eq!(store.as_slice()[0].visited_at, 10);
         assert_eq!(store.clear_since(20), Ok(0));
         assert_eq!(store.clear_since(0), Ok(1));
+    }
+
+    #[test]
+    fn title_updates_preserve_the_original_visit_timestamp() {
+        let mut store = HistoryStore::default();
+        store.record("https://example.com/app", "Loading", 100).unwrap();
+        assert_eq!(
+            store.update_title("https://example.com/app", "Workspace"),
+            Ok(true)
+        );
+        assert_eq!(store.as_slice()[0].title, "Workspace");
+        assert_eq!(store.as_slice()[0].visited_at, 100);
+        assert_eq!(
+            store.update_title("https://missing.example/", "Missing"),
+            Ok(false)
+        );
+        assert_eq!(
+            store.update_title("javascript:alert(1)", "Unsafe"),
+            Err(LibraryError::InvalidUrl)
+        );
     }
 
     #[test]

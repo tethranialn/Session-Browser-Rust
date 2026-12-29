@@ -67,6 +67,53 @@ impl SessionHandler {
         }
     }
 
+    /// Record main-frame address changes, including same-document SPA navigation.
+    pub(super) fn on_address_change(
+        &mut self,
+        frame: Option<&mut Frame>,
+        url: Option<&CefString>,
+        tab_id: &str,
+    ) {
+        debug_assert_ne!(currently_on(ThreadId::UI), 0);
+
+        let Some(frame) = frame else {
+            return;
+        };
+        if frame.is_main() == 0 {
+            return;
+        }
+
+        let Some(url) = url.map(CefString::to_string) else {
+            return;
+        };
+        let Ok(url) = session_browser_core::core::security::parse_web_url(&url) else {
+            // Internal data:, about:, and engine error pages never enter history.
+            return;
+        };
+
+        if let Ok(mut session_context) = self.session_context.lock() {
+            if let Some(session_context) = session_context.as_mut() {
+                let title = session_context
+                    .tab_title(tab_id)
+                    .unwrap_or(url.as_str())
+                    .to_owned();
+                let visited_at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs()
+                    .min(i64::MAX as u64) as i64;
+                if let Err(error) = session_context.record_tab_navigation(
+                    tab_id,
+                    url.to_string(),
+                    title,
+                    visited_at,
+                ) {
+                    eprintln!("Failed to persist {{session::browser}} [R] address change: {error}");
+                }
+            }
+        }
+    }
+
     pub(super) fn on_title_change(
         &mut self,
         browser: Option<&mut Browser>,
@@ -78,8 +125,8 @@ impl SessionHandler {
         let title = title.map(CefString::to_string).unwrap_or_default();
         let mut browser = browser.cloned();
 
-        // Persist only ordinary web URLs. The bundled data: start page and
-        // engine error pages update the title without replacing the last URL.
+        // Address changes are tracked independently so SPA transitions do not
+        // depend on title notifications. A title update only edits the row.
         let current_url = browser
             .as_ref()
             .and_then(|browser| browser.main_frame())
@@ -95,16 +142,16 @@ impl SessionHandler {
                             .unwrap_or_default()
                             .as_secs()
                             .min(i64::MAX as u64) as i64;
-                        session_context.record_tab_navigation(
+                        session_context.update_tab_title_and_history(
                             tab_id,
-                            url.to_string(),
+                            url.as_str(),
                             title.clone(),
                             visited_at,
                         )
                     })
                     .unwrap_or_else(|| session_context.update_tab_title(tab_id, title.clone()));
                 if let Err(error) = update {
-                    eprintln!("Failed to persist {{session::browser}} [R] tab metadata: {error}");
+                    eprintln!("Failed to persist {{session::browser}} [R] tab title: {error}");
                 }
             }
         }

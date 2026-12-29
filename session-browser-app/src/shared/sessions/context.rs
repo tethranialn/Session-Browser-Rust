@@ -270,6 +270,38 @@ impl SessionContext {
         self.save()
     }
 
+    /// Update a tab title and the matching history row without changing the
+    /// original visit timestamp. If the address event has not arrived yet,
+    /// create the history row as a safe fallback.
+    pub fn update_tab_title_and_history(
+        &mut self,
+        tab_id: &str,
+        url: &str,
+        title: impl Into<String>,
+        visited_at: i64,
+    ) -> Result<(), Box<dyn Error>> {
+        let title = title.into();
+        self.workspace.update_tab_title(tab_id, title.clone())?;
+
+        if !self.is_anonymous_tab(tab_id) {
+            let updated = self
+                .persisted_state
+                .library
+                .history
+                .update_title(url, &title)
+                .map_err(library_error)?;
+            if !updated {
+                self.persisted_state
+                    .library
+                    .history
+                    .record(url, &title, visited_at)
+                    .map_err(library_error)?;
+            }
+        }
+
+        self.save()
+    }
+
     pub fn update_tab_title(
         &mut self,
         tab_id: &str,
