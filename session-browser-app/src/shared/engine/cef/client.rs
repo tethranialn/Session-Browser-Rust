@@ -6,7 +6,7 @@ use super::{
 use cef::*;
 use session_browser_core::navigation::GroupNavigationPolicy;
 use crate::shared::sessions::SessionContext;
-use std::sync::{Arc, Mutex};
+use std::{collections::HashSet, sync::{Arc, Mutex}};
 
 wrap_client! {
     pub struct SessionBrowserClient {
@@ -15,6 +15,7 @@ wrap_client! {
         tab_id: String,
         start_page_url: String,
         session_context: Arc<Mutex<Option<SessionContext>>>,
+        internal_pages: Arc<Mutex<HashSet<String>>>,
     }
 
     impl Client {
@@ -22,6 +23,7 @@ wrap_client! {
             Some(SessionNavigationRequestHandler::new(
                 self.navigation_policy.clone(),
                 self.start_page_url.clone(),
+                self.internal_pages.clone(),
             ))
         }
 
@@ -53,6 +55,7 @@ wrap_client! {
                 self.session_context.clone(),
                 self.tab_id.clone(),
                 self.start_page_url.clone(),
+                self.internal_pages.clone(),
             ))
         }
     }

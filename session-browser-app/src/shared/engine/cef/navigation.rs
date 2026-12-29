@@ -1,4 +1,5 @@
 use cef::*;
+use std::{collections::HashSet, sync::{Arc, Mutex}};
 use session_browser_core::navigation::{
     GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
 };
@@ -7,6 +8,7 @@ wrap_request_handler! {
     pub(super) struct SessionNavigationRequestHandler {
         navigation_policy: GroupNavigationPolicy,
         start_page_url: String,
+        internal_pages: Arc<Mutex<HashSet<String>>>,
     }
 
     impl RequestHandler {
@@ -28,6 +30,14 @@ wrap_request_handler! {
             // navigation is validated against the owning tab's group policy.
             if url == self.start_page_url {
                 return 0;
+            }
+
+            // App-generated data pages are registered by this tab's keyboard
+            // handler and consumed once, so arbitrary web data: navigations stay blocked.
+            if let Ok(mut internal_pages) = self.internal_pages.lock() {
+                if internal_pages.remove(&url) {
+                    return 0;
+                }
             }
 
             let url_string = CefString::from(url.as_str());

@@ -1,7 +1,8 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
-use crate::shared::sessions::SessionContext;
+use crate::shared::{sessions::SessionContext, ui::resources};
 use cef::*;
 use std::{
+    collections::HashSet,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -28,7 +29,8 @@ enum BrowserShortcut {
     ZoomReset,
     Print,
     Home,
-    OpenDownloads,
+    ShowDownloads,
+    OpenDownloadsDirectory,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -54,7 +56,8 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
         80 if primary => Some(BrowserShortcut::Print), // P
         36 if alt => Some(BrowserShortcut::Home), // Home
-        74 if primary => Some(BrowserShortcut::OpenDownloads), // J
+        74 if primary && shift => Some(BrowserShortcut::OpenDownloadsDirectory), // Shift+J
+        74 if primary => Some(BrowserShortcut::ShowDownloads), // J
         _ => None,
     }
 }
@@ -113,6 +116,7 @@ wrap_input_handler! {
         session_context: Arc<Mutex<Option<SessionContext>>>,
         tab_id: String,
         start_page_url: String,
+        internal_pages: Arc<Mutex<HashSet<String>>>,
     }
 
     impl InputHandler {
@@ -161,7 +165,28 @@ wrap_input_handler! {
                         frame.load_url(Some(&url));
                     }
                 }
-                BrowserShortcut::OpenDownloads => {
+                BrowserShortcut::ShowDownloads => {
+                    let downloads_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        resources::downloads_page_url(
+                            session_context.library().downloads.as_slice(),
+                            !session_context.is_anonymous_tab(&self.tab_id),
+                        )
+                    };
+                    if let Ok(mut internal_pages) = self.internal_pages.lock() {
+                        internal_pages.insert(downloads_url.clone());
+                    }
+                    if let Some(frame) = browser.main_frame() {
+                        let url = CefString::from(downloads_url.as_str());
+                        frame.load_url(Some(&url));
+                    }
+                }
+                BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
                     }
@@ -263,7 +288,11 @@ mod tests {
         );
         assert_eq!(
             classify_shortcut(&key_event(74, MODIFIER_PRIMARY)),
-            Some(BrowserShortcut::OpenDownloads)
+            Some(BrowserShortcut::ShowDownloads)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(74, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::OpenDownloadsDirectory)
         );
     }
 
