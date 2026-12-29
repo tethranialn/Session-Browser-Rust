@@ -5,8 +5,8 @@ use session_browser_core::{
     backup::BackupError,
     core::{
         persistence::{
-            atomic_write_json, atomic_write_json_preserving_backup, read_json_with_backup_source,
-            JsonRecoverySource,
+            atomic_write_json, atomic_write_json_preserving_backup,
+            read_json_with_backup_source_validated, JsonRecoverySource,
         },
         settings::BrowserSettings,
         state::{APPLICATION_STATE_VERSION, PersistedApplicationState},
@@ -43,11 +43,15 @@ impl ApplicationStateStore {
     /// Load the newest valid state. A missing file creates a default workspace;
     /// a corrupt file is an error and is deliberately never overwritten.
     pub fn load_or_create_default(&mut self) -> Result<PersistedApplicationState, Box<dyn Error>> {
-        match read_json_with_backup_source::<PersistedApplicationState>(&self.state_file) {
-            Ok((mut state, source)) => {
+        match read_json_with_backup_source_validated::<PersistedApplicationState, _>(
+            &self.state_file,
+            |state| {
                 state
                     .validate_and_normalize()
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("stored browser state failed validation: {error:?}")))?;
+                    .map_err(|error| format!("{error:?}"))
+            },
+        ) {
+            Ok((state, source)) => {
                 self.recovered_from_backup = source != JsonRecoverySource::Primary;
                 Ok(state)
             }
@@ -224,6 +228,25 @@ mod tests {
             .unwrap();
         assert_eq!(restored.settings.language, "ru");
         assert_eq!(store.load_or_create_default().unwrap().settings.language, "ru");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn semantically_invalid_primary_recovers_from_valid_backup() {
+        let (mut store, root) = test_store();
+        let initial = store.load_or_create_default().unwrap();
+        let mut newer = initial.clone();
+        newer.settings.language = "en".into();
+        store.save(&newer).unwrap();
+
+        let mut primary: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.state_file()).unwrap()).unwrap();
+        primary["schema_version"] = serde_json::json!(999);
+        fs::write(store.state_file(), serde_json::to_vec(&primary).unwrap()).unwrap();
+
+        let restored = store.load_or_create_default().unwrap();
+        assert_eq!(restored.settings.language, "ru");
+        assert_eq!(restored.schema_version, APPLICATION_STATE_VERSION);
         let _ = fs::remove_dir_all(root);
     }
 

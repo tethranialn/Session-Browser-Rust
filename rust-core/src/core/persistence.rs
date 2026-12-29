@@ -108,9 +108,17 @@ pub fn atomic_write_json_preserving_backup<T: Serialize>(path: &Path, value: &T)
 
 /// Read the primary JSON file, falling back to backup and previous copies,
 /// and report which copy was used. Source files are never mutated by this call.
-pub fn read_json_with_backup_source<T: DeserializeOwned>(
+/// Read JSON candidates in priority order and apply domain validation before
+/// accepting one. A syntactically valid but semantically invalid primary must
+/// not prevent recovery from a known-good backup.
+pub fn read_json_with_backup_source_validated<T, F>(
     path: &Path,
-) -> io::Result<(T, JsonRecoverySource)> {
+    mut validate: F,
+) -> io::Result<(T, JsonRecoverySource)>
+where
+    T: DeserializeOwned,
+    F: FnMut(&mut T) -> Result<(), String>,
+{
     let candidates = [
         (path.to_path_buf(), JsonRecoverySource::Primary),
         (sidecar(path, ".bak"), JsonRecoverySource::Backup),
@@ -122,10 +130,20 @@ pub fn read_json_with_backup_source<T: DeserializeOwned>(
         if !candidate.exists() {
             continue;
         }
-        match fs::read(&candidate)
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
-        {
-            Ok(value) => return Ok((value, source)),
+
+        let candidate_result = fs::read(&candidate).and_then(|bytes| {
+            serde_json::from_slice::<T>(&bytes).map_err(io::Error::other)
+        });
+        match candidate_result {
+            Ok(mut value) => match validate(&mut value) {
+                Ok(()) => return Ok((value, source)),
+                Err(error) => {
+                    last_error = Some(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} failed state validation: {error}", candidate.display()),
+                    ));
+                }
+            },
             Err(error) => last_error = Some(error),
         }
     }
@@ -136,6 +154,12 @@ pub fn read_json_with_backup_source<T: DeserializeOwned>(
             "no valid primary or backup JSON file exists",
         )
     }))
+}
+
+pub fn read_json_with_backup_source<T: DeserializeOwned>(
+    path: &Path,
+) -> io::Result<(T, JsonRecoverySource)> {
+    read_json_with_backup_source_validated(path, |_| Ok(()))
 }
 
 pub fn read_json_with_backup<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
@@ -215,6 +239,28 @@ mod tests {
         let backup: State = read_json_with_backup(&sidecar(&file, ".bak")).unwrap();
         assert_eq!(current.tabs, vec!["safe"]);
         assert_eq!(backup.tabs, vec!["safe"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn semantic_validation_falls_back_to_the_last_known_good_backup() {
+        let dir = temp_dir();
+        let file = dir.join("state.json");
+        atomic_write_json(&file, &state("safe")).unwrap();
+        atomic_write_json(&file, &state("latest")).unwrap();
+
+        let (restored, source): (State, JsonRecoverySource) =
+            read_json_with_backup_source_validated(&file, |candidate| {
+                if candidate.tabs.iter().any(|tab| tab == "latest") {
+                    Err("test state rejected".to_owned())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+
+        assert_eq!(restored.tabs, vec!["safe"]);
+        assert_eq!(source, JsonRecoverySource::Backup);
         let _ = fs::remove_dir_all(dir);
     }
 
