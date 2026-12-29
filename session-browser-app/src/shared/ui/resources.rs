@@ -140,6 +140,9 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .meta {{ display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; color: #a7adbf; font-size: 13px; }}
 .status {{ color: #b7c5ff; }}
 progress {{ width: 100%; height: 7px; margin-top: 12px; }}
+.actions {{ display: flex; gap: 16px; margin-top: 14px; }}
+.actions a {{ color: #aebcff; font-size: 13px; text-decoration: none; }}
+.actions a:hover {{ text-decoration: underline; }}
 .empty {{ padding: 24px; color: #b8bdcb; background: #1b1f2a; border-radius: 12px; }}
 </style>
 </head>
@@ -169,9 +172,17 @@ fn render_download(record: &DownloadRecord) -> String {
     } else {
         String::new()
     };
+    let actions = if record.status == DownloadStatus::Completed {
+        let id = escape_html(&record.id);
+        format!(
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/open/{id}\">Открыть файл</a><a href=\"https://session-browser.invalid/downloads/reveal/{id}\">Показать в папке</a></div>"
+        )
+    } else {
+        String::new()
+    };
 
     format!(
-        "<article class=\"download\"><div class=\"file\">{}</div><span class=\"source\">{}</span><div class=\"meta\"><span class=\"status\">{status}</span><span>{received} / {total}</span></div>{progress_markup}</article>",
+        "<article class=\"download\"><div class=\"file\">{}</div><span class=\"source\">{}</span><div class=\"meta\"><span class=\"status\">{status}</span><span>{received} / {total}</span></div>{progress_markup}{actions}</article>",
         escape_html(&record.file_name),
         escape_html(&record.url),
     )
@@ -360,6 +371,28 @@ mod tests {
         assert!(html.contains("&lt;unsafe&gt;"));
         assert!(html.contains("a=1&amp;b=2"));
         assert!(html.contains("Work &amp; home"));
+    }
+
+    #[test]
+    fn completed_downloads_offer_open_and_reveal_actions_but_active_items_do_not() {
+        let completed = DownloadRecord {
+            id: "download_ready".into(),
+            url: "https://example.com/file.zip".into(),
+            file_name: "file.zip".into(),
+            received_bytes: 100,
+            total_bytes: Some(100),
+            status: DownloadStatus::Completed,
+        };
+        let html = downloads_page_html(std::slice::from_ref(&completed), true);
+        assert!(html.contains("https://session-browser.invalid/downloads/open/download_ready"));
+        assert!(html.contains("https://session-browser.invalid/downloads/reveal/download_ready"));
+
+        let mut active = completed;
+        active.id = "download_active".into();
+        active.status = DownloadStatus::InProgress;
+        let html = downloads_page_html(&[active], true);
+        assert!(!html.contains("/downloads/open/"));
+        assert!(!html.contains("/downloads/reveal/"));
     }
 
     #[test]

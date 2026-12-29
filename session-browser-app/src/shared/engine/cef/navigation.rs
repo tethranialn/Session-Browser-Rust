@@ -1,7 +1,19 @@
+use crate::shared::{
+    sessions::SessionContext,
+    storage::application_data_dir,
+};
 use cef::*;
-use std::{collections::HashSet, sync::{Arc, Mutex}};
-use session_browser_core::navigation::{
-    GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation,
+use session_browser_core::{
+    data::{downloads::sanitize_download_file_name, DownloadStatus},
+    navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
+};
+use std::{
+    collections::HashSet,
+    error::Error,
+    fs,
+    path::Path,
+    process::Command,
+    sync::{Arc, Mutex},
 };
 
 wrap_request_handler! {
@@ -9,15 +21,17 @@ wrap_request_handler! {
         navigation_policy: GroupNavigationPolicy,
         start_page_url: String,
         internal_pages: Arc<Mutex<HashSet<String>>>,
+        session_context: Arc<Mutex<Option<SessionContext>>>,
+        tab_id: String,
     }
 
     impl RequestHandler {
         fn on_before_browse(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: i32,
+            user_gesture: i32,
             _is_redirect: i32,
         ) -> i32 {
             let Some(request) = request else {
@@ -25,6 +39,22 @@ wrap_request_handler! {
             };
 
             let url = CefString::from(&request.url()).to_string();
+
+            if let Some((download_id, reveal)) = parse_download_action(&url) {
+                let frame_is_main = frame.is_some_and(|frame| frame.is_main() != 0);
+                if user_gesture != 0 && frame_is_main {
+                    if let Err(error) = open_download_action(
+                        &self.session_context,
+                        &self.tab_id,
+                        download_id,
+                        reveal,
+                    ) {
+                        eprintln!("Could not open downloaded file: {error}");
+                    }
+                }
+                // Never let the browser navigate to this browser-internal command host.
+                return 1;
+            }
 
             // Allow the one bundled application page. All external top-level
             // navigation is validated against the owning tab's group policy.
@@ -64,6 +94,142 @@ wrap_request_handler! {
             } else {
                 0
             }
+        }
+    }
+}
+
+
+const DOWNLOAD_ACTION_PREFIX: &str = "https://session-browser.invalid/downloads/";
+
+fn parse_download_action(url: &str) -> Option<(&str, bool)> {
+    let action = url.strip_prefix(DOWNLOAD_ACTION_PREFIX)?;
+    let (kind, id) = action.split_once('/')?;
+    if id.is_empty()
+        || id.contains('/')
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return None;
+    }
+    match kind {
+        "open" => Some((id, false)),
+        "reveal" => Some((id, true)),
+        _ => None,
+    }
+}
+
+fn open_download_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    download_id: &str,
+    reveal: bool,
+) -> Result<(), Box<dyn Error>> {
+    let record = {
+        let context_guard = session_context
+            .lock()
+            .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+        let context = context_guard
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+        if context.is_anonymous_tab(tab_id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "anonymous tabs cannot access regular-profile downloads",
+            ).into());
+        }
+        context
+            .library()
+            .downloads
+            .as_slice()
+            .iter()
+            .find(|record| record.id == download_id && record.status == DownloadStatus::Completed)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "completed download record was not found",
+            ))?
+    };
+
+    let downloads_dir = fs::canonicalize(application_data_dir()?.join("Downloads"))?;
+    if sanitize_download_file_name(&record.file_name) != record.file_name {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "download file name failed validation",
+        ).into());
+    }
+    let file_path = downloads_dir.join(&record.file_name);
+    let metadata = fs::symlink_metadata(&file_path)?;
+    if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "download destination is not a regular file",
+        ).into());
+    }
+    let file_path = fs::canonicalize(file_path)?;
+    if !file_path.starts_with(&downloads_dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "download destination escaped the download directory",
+        ).into());
+    }
+
+    launch_file_action(&file_path, reveal)?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn launch_file_action(file_path: &Path, reveal: bool) -> std::io::Result<()> {
+    let mut command = Command::new("explorer.exe");
+    if reveal {
+        command.arg(format!("/select,{}", file_path.display()));
+    } else {
+        command.arg(file_path);
+    }
+    command.spawn().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn launch_file_action(file_path: &Path, reveal: bool) -> std::io::Result<()> {
+    let mut command = Command::new("open");
+    if reveal {
+        command.arg("-R");
+    }
+    command.arg(file_path).spawn().map(|_| ())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn launch_file_action(file_path: &Path, reveal: bool) -> std::io::Result<()> {
+    let target: &Path = if reveal {
+        file_path.parent().unwrap_or_else(|| Path::new("."))
+    } else {
+        file_path
+    };
+    Command::new("xdg-open").arg(target).spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod download_action_tests {
+    use super::*;
+
+    #[test]
+    fn download_action_routes_require_a_valid_kind_and_record_id() {
+        assert_eq!(
+            parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
+            Some(("download_123", false))
+        );
+        assert_eq!(
+            parse_download_action("https://session-browser.invalid/downloads/reveal/download_123"),
+            Some(("download_123", true))
+        );
+        for invalid in [
+            "https://session-browser.invalid/downloads/delete/download_123",
+            "https://session-browser.invalid/downloads/open/../secret",
+            "https://session-browser.invalid/downloads/open/",
+            "https://other.invalid/downloads/open/download_123",
+            "https://session-browser.invalid/downloads/open/download_123?query=1",
+        ] {
+            assert_eq!(parse_download_action(invalid), None);
         }
     }
 }

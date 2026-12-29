@@ -25,6 +25,8 @@ wrap_client! {
                 self.navigation_policy.clone(),
                 self.start_page_url.clone(),
                 self.internal_pages.clone(),
+                self.session_context.clone(),
+                self.tab_id.clone(),
             ))
         }
 
