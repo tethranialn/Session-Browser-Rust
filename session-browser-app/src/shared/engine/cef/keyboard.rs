@@ -208,7 +208,7 @@ wrap_input_handler! {
                     }
                 }
                 BrowserShortcut::ToggleFullscreen => {
-                    let Some(mut view) = browser_view_get_for_browser(Some(browser)) else {
+                    let Some(view) = browser_view_get_for_browser(Some(browser)) else {
                         return 1;
                     };
                     if let Some(window) = view.window() {

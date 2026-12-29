@@ -276,7 +276,7 @@ wrap_context_menu_handler! {
                     let raw_url = url.to_string();
                     if allowed_group_url(&self.session_context, &self.tab_id, &raw_url) {
                         if let Some(host) = browser.host() {
-                            host.start_download(Some(url));
+                            host.start_download(Some(&url));
                         }
                     }
                     1
@@ -292,7 +292,7 @@ wrap_context_menu_handler! {
                     let raw_url = url.to_string();
                     if allowed_group_url(&self.session_context, &self.tab_id, &raw_url) {
                         if let Some(host) = browser.host() {
-                            host.start_download(Some(url));
+                            host.start_download(Some(&url));
                         }
                     }
                     1
