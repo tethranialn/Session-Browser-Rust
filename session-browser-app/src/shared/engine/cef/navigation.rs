@@ -285,14 +285,14 @@ mod download_action_tests {
 }
 
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 enum LibraryAction {
     RemoveHistory(String),
     ClearHistory(HistoryClearScope),
     RemoveBookmark(String),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HistoryClearScope {
     Hour,
     Day,
