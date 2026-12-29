@@ -23,6 +23,8 @@ const MENU_BOOKMARK: i32 = 8_104;
 const MENU_DOWNLOAD_LINK: i32 = 8_105;
 const MENU_SEARCH_SELECTION: i32 = 8_106;
 const MENU_OPEN_LINK_WINDOW: i32 = 8_107;
+const MENU_OPEN_LINK_PRIVATE_WINDOW: i32 = 8_108;
+const MENU_DOWNLOAD_IMAGE: i32 = 8_109;
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -120,12 +122,26 @@ wrap_context_menu_handler! {
             let link_url = CefString::from(&params.link_url()).to_string();
             if !link_url.is_empty() {
                 let open_link_label = CefString::from("Открыть ссылку в новом окне");
+                let open_private_link_label = CefString::from("Открыть ссылку в анонимном окне");
                 model.add_separator();
                 model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
+                model.add_item(MENU_OPEN_LINK_PRIVATE_WINDOW, Some(&open_private_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
                 let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
                 model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
+                model.set_enabled(MENU_OPEN_LINK_PRIVATE_WINDOW, allowed);
                 model.set_enabled(MENU_DOWNLOAD_LINK, allowed);
+            }
+
+            let image_url = CefString::from(&params.source_url()).to_string();
+            if params.has_image_contents() != 0 && !image_url.is_empty() {
+                let image_label = CefString::from("Сохранить изображение");
+                model.add_separator();
+                model.add_item(MENU_DOWNLOAD_IMAGE, Some(&image_label));
+                model.set_enabled(
+                    MENU_DOWNLOAD_IMAGE,
+                    if allowed_group_url(&self.session_context, &self.tab_id, &image_url) { 1 } else { 0 },
+                );
             }
         }
 
@@ -220,6 +236,45 @@ wrap_context_menu_handler! {
                     }
                     1
                 }
+                MENU_OPEN_LINK_PRIVATE_WINDOW => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    if let Some(host) = browser.host() {
+                        open_new_browser_window_at_url(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            &self.tab_id,
+                            host.runtime_style(),
+                            true,
+                            Some(url),
+                        );
+                    }
+                    1
+                }
+                MENU_DOWNLOAD_IMAGE => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.source_url());
+                    let raw_url = url.to_string();
+                    if allowed_group_url(&self.session_context, &self.tab_id, &raw_url) {
+                        if let Some(host) = browser.host() {
+                            host.start_download(Some(url));
+                        }
+                    }
+                    1
+                }
                 MENU_DOWNLOAD_LINK => {
                     let Some(browser) = browser else {
                         return 1;
@@ -274,6 +329,8 @@ mod tests {
             MENU_DOWNLOAD_LINK,
             MENU_SEARCH_SELECTION,
             MENU_OPEN_LINK_WINDOW,
+            MENU_OPEN_LINK_PRIVATE_WINDOW,
+            MENU_DOWNLOAD_IMAGE,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
