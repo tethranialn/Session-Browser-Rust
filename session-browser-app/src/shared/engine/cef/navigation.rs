@@ -43,8 +43,18 @@ wrap_request_handler! {
             let url = CefString::from(&request.url()).to_string();
 
             if let Some((download_id, reveal)) = parse_download_action(&url) {
-                let frame_is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
-                if user_gesture != 0 && frame_is_main {
+                let source_is_registered = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if source_is_registered {
                     if let Err(error) = open_download_action(
                         &self.session_context,
                         &self.tab_id,
@@ -59,8 +69,16 @@ wrap_request_handler! {
             }
 
             if let Some(action) = parse_library_action(&url) {
-                let frame_is_main = frame.as_ref().is_some_and(|frame| frame.is_main() != 0);
-                if user_gesture != 0 && frame_is_main {
+                let source_is_registered = frame.as_ref().is_some_and(|frame| {
+                    if frame.is_main() == 0 || user_gesture == 0 {
+                        return false;
+                    }
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages
+                        .lock()
+                        .is_ok_and(|pages| pages.contains(&source_url))
+                });
+                if source_is_registered {
                     match apply_library_action(&self.session_context, &self.tab_id, action) {
                         Ok(page_url) => {
                             if let Ok(mut pages) = self.internal_pages.lock() {
@@ -239,6 +257,37 @@ mod download_action_tests {
     use super::*;
 
     #[test]
+    fn only_registered_internal_pages_can_issue_library_mutations() {
+        let pages = HashSet::from([
+            "data:text/html;base64,downloads-page".to_owned(),
+            "data:text/html;base64,history-page".to_owned(),
+        ]);
+        assert!(is_authorized_action_source(
+            "data:text/html;base64,history-page",
+            true,
+            true,
+            &pages,
+        ));
+        assert!(!is_authorized_action_source(
+            "https://evil.example/",
+            true,
+            true,
+            &pages,
+        ));
+        assert!(!is_authorized_action_source(
+            "data:text/html;base64,history-page",
+            false,
+            true,
+            &pages,
+        ));
+        assert!(!is_authorized_action_source(
+            "data:text/html;base64,history-page",
+            true,
+            false,
+            &pages,
+        ));
+    }
+
     fn library_action_routes_are_scoped_and_reject_malformed_values() {
         assert!(matches!(
             parse_library_action("https://session-browser.invalid/history/clear/week"),
@@ -299,6 +348,15 @@ enum HistoryClearScope {
     Week,
     Month,
     All,
+}
+
+fn is_authorized_action_source(
+    frame_url: &str,
+    is_main_frame: bool,
+    user_gesture: bool,
+    registered_pages: &HashSet<String>,
+) -> bool {
+    is_main_frame && user_gesture && registered_pages.contains(frame_url)
 }
 
 fn parse_library_action(url: &str) -> Option<LibraryAction> {
