@@ -305,7 +305,7 @@ wrap_browser_process_handler! {
     }
 }
 
-/// Open a new regular or anonymous browser window from the current tab.
+/// Open a new regular or anonymous browser window at the start page.
 pub(super) fn open_new_browser_window(
     session_context: Arc<Mutex<Option<SessionContext>>>,
     handler: Arc<Mutex<SessionHandler>>,
@@ -313,7 +313,26 @@ pub(super) fn open_new_browser_window(
     runtime_style: RuntimeStyle,
     anonymous: bool,
 ) {
-    let (tab_id, navigation_policy, mut request_context, start_page_url) = {
+    open_new_browser_window_at_url(
+        session_context,
+        handler,
+        source_tab_id,
+        runtime_style,
+        anonymous,
+        None,
+    );
+}
+
+/// Open a sibling browser window at a validated page URL.
+pub(super) fn open_new_browser_window_at_url(
+    session_context: Arc<Mutex<Option<SessionContext>>>,
+    handler: Arc<Mutex<SessionHandler>>,
+    source_tab_id: &str,
+    runtime_style: RuntimeStyle,
+    anonymous: bool,
+    initial_url: Option<String>,
+) {
+    let (tab_id, navigation_policy, mut request_context, start_page_url, url_to_load) = {
         let Ok(mut context_guard) = session_context.lock() else {
             eprintln!("Cannot create a browser window: session state is locked");
             return;
@@ -322,6 +341,43 @@ pub(super) fn open_new_browser_window(
             eprintln!("Cannot create a browser window: session state is unavailable");
             return;
         };
+        let source_policy = match context.navigation_policy(source_tab_id) {
+            Ok(policy) => policy,
+            Err(error) => {
+                eprintln!("Cannot read source-tab navigation policy: {error}");
+                return;
+            }
+        };
+        let initial_url = if let Some(url) = initial_url {
+            if let Err(error) = session_browser_core::core::security::parse_web_url(&url) {
+                eprintln!("Cannot open unsupported new-window destination: {error}");
+                return;
+            }
+            let parsed = match session_browser_core::core::security::parse_web_url(&url) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    eprintln!("Cannot parse new-window destination: {error}");
+                    return;
+                }
+            };
+            let target = session_browser_core::navigation::ParsedNavigationTarget {
+                scheme: parsed.scheme(),
+                hostname: parsed.host_str().unwrap_or_default(),
+                has_username: !parsed.username().is_empty(),
+                has_password: parsed.password().is_some(),
+                is_about_blank: false,
+            };
+            if let Err(error) = session_browser_core::navigation::validate_navigation(
+                &source_policy,
+                &target,
+            ) {
+                eprintln!("New-window destination violates navigation policy: {error}");
+                return;
+            }
+            Some(url)
+        } else {
+            None
+        };
         let tab_id = match context.create_sibling_tab(source_tab_id, anonymous) {
             Ok(tab_id) => tab_id,
             Err(error) => {
@@ -329,6 +385,17 @@ pub(super) fn open_new_browser_window(
                 return;
             }
         };
+        if let Some(url) = initial_url.as_deref() {
+            if let Err(error) = context.update_tab_navigation(
+                &tab_id,
+                Some(url.to_owned()),
+                url.to_owned(),
+            ) {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot open the requested page in a new window: {error}");
+                return;
+            }
+        }
         let navigation_policy = match context.navigation_policy(&tab_id) {
             Ok(policy) => policy,
             Err(error) => {
@@ -346,10 +413,11 @@ pub(super) fn open_new_browser_window(
             }
         };
         let start_page_url = resources::start_page_url(context.library(), !anonymous);
-        (tab_id, navigation_policy, request_context, start_page_url)
+        let url_to_load = initial_url.unwrap_or_else(|| start_page_url.clone());
+        (tab_id, navigation_policy, request_context, start_page_url, url_to_load)
     };
 
-    let url = CefString::from(start_page_url.as_str());
+    let url = CefString::from(url_to_load.as_str());
     let settings = BrowserSettings::default();
     let mut client = SessionBrowserClient::new(
         handler,

@@ -1,8 +1,12 @@
 //! Native page and link context-menu commands for the CEF browser.
 use cef::*;
-use crate::shared::sessions::SessionContext;
+use crate::shared::{
+    application::open_new_browser_window_at_url,
+    engine::cef::SessionHandler,
+    sessions::SessionContext,
+    ui::toolbar::search_url,
+};
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
-use crate::shared::ui::toolbar::search_url;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -18,6 +22,7 @@ const MENU_PRINT: i32 = 8_103;
 const MENU_BOOKMARK: i32 = 8_104;
 const MENU_DOWNLOAD_LINK: i32 = 8_105;
 const MENU_SEARCH_SELECTION: i32 = 8_106;
+const MENU_OPEN_LINK_WINDOW: i32 = 8_107;
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -63,6 +68,7 @@ wrap_context_menu_handler! {
     pub(super) struct SessionContextMenuHandler {
         session_context: Arc<Mutex<Option<SessionContext>>>,
         tab_id: String,
+        inner: Arc<Mutex<SessionHandler>>,
     }
 
     impl ContextMenuHandler {
@@ -113,12 +119,13 @@ wrap_context_menu_handler! {
 
             let link_url = CefString::from(&params.link_url()).to_string();
             if !link_url.is_empty() {
+                let open_link_label = CefString::from("Открыть ссылку в новом окне");
                 model.add_separator();
+                model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
-                model.set_enabled(
-                    MENU_DOWNLOAD_LINK,
-                    if allowed_download_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 },
-                );
+                let allowed = if allowed_download_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
+                model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
+                model.set_enabled(MENU_DOWNLOAD_LINK, allowed);
             }
         }
 
@@ -184,6 +191,35 @@ wrap_context_menu_handler! {
                     }
                     1
                 }
+                MENU_OPEN_LINK_WINDOW => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if !allowed_download_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    let anonymous = self
+                        .session_context
+                        .lock()
+                        .ok()
+                        .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
+                        .unwrap_or(true);
+                    if let Some(host) = browser.host() {
+                        open_new_browser_window_at_url(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            &self.tab_id,
+                            host.runtime_style(),
+                            anonymous,
+                            Some(url),
+                        );
+                    }
+                    1
+                }
                 MENU_DOWNLOAD_LINK => {
                     let Some(browser) = browser else {
                         return 1;
@@ -237,6 +273,7 @@ mod tests {
             MENU_BOOKMARK,
             MENU_DOWNLOAD_LINK,
             MENU_SEARCH_SELECTION,
+            MENU_OPEN_LINK_WINDOW,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());

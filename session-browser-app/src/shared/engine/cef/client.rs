@@ -47,6 +47,7 @@ wrap_client! {
             Some(SessionContextMenuHandler::new(
                 self.session_context.clone(),
                 self.tab_id.clone(),
+                self.inner.clone(),
             ))
         }
 
