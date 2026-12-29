@@ -265,9 +265,7 @@ impl BrowserWorkspace {
         url: Option<String>,
         title: impl Into<String>,
     ) -> Result<(), WorkspaceError> {
-        let (group, _) = self
-            .find_tab(tab_id)
-            .ok_or(WorkspaceError::TabNotFound)?;
+        let (group, _) = self.find_tab(tab_id).ok_or(WorkspaceError::TabNotFound)?;
 
         if let Some(value) = url.as_deref() {
             let parsed = Url::parse(value).map_err(|_| WorkspaceError::InvalidTabUrl)?;
@@ -282,8 +280,7 @@ impl BrowserWorkspace {
                 has_password: parsed.password().is_some(),
                 is_about_blank: value == "about:blank",
             };
-            validate_navigation(&policy, &target)
-                .map_err(|_| WorkspaceError::InvalidTabUrl)?;
+            validate_navigation(&policy, &target).map_err(|_| WorkspaceError::InvalidTabUrl)?;
         }
 
         let tab = self
