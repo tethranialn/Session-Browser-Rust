@@ -89,7 +89,8 @@ impl ApplicationStateStore {
         encrypted_backup: &[u8],
         password: &str,
     ) -> Result<PersistedApplicationState, Box<dyn Error>> {
-        let restored = BackupService::import_encrypted(encrypted_backup, password)?;
+        let restored = BackupService::import_encrypted(encrypted_backup, password)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("backup import failed: {error:?}")))?;
         self.save(&restored)?;
         Ok(restored)
     }
