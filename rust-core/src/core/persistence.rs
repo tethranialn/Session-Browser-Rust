@@ -131,9 +131,8 @@ where
             continue;
         }
 
-        let candidate_result = fs::read(&candidate).and_then(|bytes| {
-            serde_json::from_slice::<T>(&bytes).map_err(io::Error::other)
-        });
+        let candidate_result = fs::read(&candidate)
+            .and_then(|bytes| serde_json::from_slice::<T>(&bytes).map_err(io::Error::other));
         match candidate_result {
             Ok(mut value) => match validate(&mut value) {
                 Ok(()) => return Ok((value, source)),
