@@ -151,13 +151,20 @@ pub fn application_data_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use session_browser_core::core::persistence::read_json_with_backup;
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    static TEST_STORE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     fn test_store() -> (ApplicationStateStore, PathBuf) {
+        let sequence = TEST_STORE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "session-browser-state-store-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            "session-browser-state-store-{}-{timestamp}-{sequence}",
+            std::process::id()
         ));
         (ApplicationStateStore::new(root.join("state.json")), root)
     }
