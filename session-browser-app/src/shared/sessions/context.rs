@@ -610,6 +610,15 @@ impl SessionContext {
 
     /// Return the ordered, persistent tab metadata for the group containing a tab.
     /// Anonymous tabs are never returned by this restoration API.
+    pub fn group_id_for_tab(&self, tab_id: &str) -> Result<String, WorkspaceError> {
+        self.workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .map(|group| group.id.clone())
+            .ok_or(WorkspaceError::TabNotFound)
+    }
+
     pub fn tabs_in_group_for(
         &self,
         tab_id: &str,

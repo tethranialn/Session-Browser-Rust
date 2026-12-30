@@ -242,6 +242,25 @@ impl BrowserWorkspace {
             return Err(WorkspaceError::InvalidTabOrder);
         }
 
+        let pinned_prefix = ordered_tab_ids
+            .iter()
+            .map(|id| {
+                group
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.identity.id == *id)
+                    .is_some_and(|tab| tab.pinned)
+            })
+            .collect::<Vec<_>>();
+        let mut saw_unpinned = false;
+        for is_pinned in pinned_prefix {
+            if !is_pinned {
+                saw_unpinned = true;
+            } else if saw_unpinned {
+                return Err(WorkspaceError::InvalidTabOrder);
+            }
+        }
+
         let positions: HashMap<&str, usize> = ordered_tab_ids
             .iter()
             .enumerate()
@@ -621,6 +640,33 @@ mod tests {
                 .map(|tab| tab.identity.id.as_str())
                 .collect::<Vec<_>>(),
             ["tab_three", "tab_one", "tab_two"]
+        );
+    }
+
+    #[test]
+    fn reorder_rejects_moving_an_unpinned_tab_before_pinned_tabs() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace.create_tab("group_main", "tab_pinned", false).unwrap();
+        workspace.create_tab("group_main", "tab_regular", false).unwrap();
+        workspace.set_tab_pinned("tab_pinned", true).unwrap();
+
+        assert_eq!(
+            workspace.reorder_tabs(
+                "group_main",
+                &["tab_regular".to_owned(), "tab_pinned".to_owned()]
+            ),
+            Err(WorkspaceError::InvalidTabOrder)
+        );
+        assert_eq!(
+            workspace.groups()[0]
+                .tabs
+                .iter()
+                .map(|tab| tab.identity.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tab_pinned", "tab_regular"]
         );
     }
 

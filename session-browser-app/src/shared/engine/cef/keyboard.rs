@@ -1,7 +1,8 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
 use crate::shared::{
     application::{
-        activate_tab_in_window, close_active_tab_in_window, open_isolated_group_window,
+        activate_tab_in_window, close_active_tab_in_window, move_active_tab_in_window,
+        open_isolated_group_window,
         open_new_browser_window, open_new_tab_in_window, reopen_closed_browser_tab,
         reopen_closed_tab_in_window,
     },
@@ -62,6 +63,8 @@ enum BrowserShortcut {
     NextBrowserWindow,
     PreviousBrowserWindow,
     FocusBrowserWindow(u8),
+    MoveTabLeft,
+    MoveTabRight,
 }
 
 fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
@@ -90,6 +93,8 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         27 if event.modifiers & (MODIFIER_PRIMARY | MODIFIER_ALT | MODIFIER_SHIFT) == 0 => {
             Some(BrowserShortcut::StopLoading)
         } // Escape
+        33 if primary && shift => Some(BrowserShortcut::MoveTabLeft), // Ctrl+Shift+PageUp
+        34 if primary && shift => Some(BrowserShortcut::MoveTabRight), // Ctrl+Shift+PageDown
         9 if primary && shift => Some(BrowserShortcut::PreviousBrowserWindow), // Ctrl+Shift+Tab
         9 if primary => Some(BrowserShortcut::NextBrowserWindow), // Ctrl+Tab
         49..=57 if primary => Some(BrowserShortcut::FocusBrowserWindow((key - 48) as u8)), // Ctrl+1..9
@@ -455,6 +460,12 @@ wrap_input_handler! {
                         inner.close_all_browsers(false);
                     }
                 }
+                BrowserShortcut::MoveTabLeft => {
+                    move_active_tab_in_window(&self.tab_state, -1);
+                }
+                BrowserShortcut::MoveTabRight => {
+                    move_active_tab_in_window(&self.tab_state, 1);
+                }
                 BrowserShortcut::NextBrowserWindow => {
                     if !activate_tab_in_window(&self.tab_state, Some(1), None) {
                         if let Ok(mut inner) = self.inner.lock() {
@@ -761,6 +772,14 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(87, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::CloseAllWindows)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(33, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::MoveTabLeft)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(34, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::MoveTabRight)
         );
         assert_eq!(
             classify_shortcut(&key_event(9, MODIFIER_PRIMARY)),

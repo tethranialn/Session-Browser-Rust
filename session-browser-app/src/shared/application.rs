@@ -73,6 +73,7 @@ pub(super) struct WindowTabState {
     strip: Panel,
     content: Panel,
     strip_layout: BoxLayout,
+    plus_button: LabelButton,
     tabs: Vec<WindowTabEntry>,
     active_tab_id: String,
     session_context: Arc<Mutex<Option<SessionContext>>>,
@@ -117,11 +118,19 @@ impl WindowTabState {
         window.add_child_view(Some(&mut content_view));
         root_layout.set_flex_for_view(Some(&mut content_view), 1);
 
+        let mut plus_delegate = SessionTabButtonDelegate::new(
+            tab_state.clone(),
+            TabButtonAction::NewTab,
+        );
+        let plus_label = CefString::from("＋");
+        let plus_button = label_button_create(Some(&mut plus_delegate), Some(&plus_label))?;
+
         let mut state = Self {
             window: window.clone(),
             strip,
             content,
             strip_layout,
+            plus_button,
             tabs: Vec::new(),
             active_tab_id: initial_tab_id.clone(),
             session_context,
@@ -166,14 +175,7 @@ impl WindowTabState {
             }
         }
 
-        let mut plus_delegate = SessionTabButtonDelegate::new(
-            state.tab_state.clone(),
-            TabButtonAction::NewTab,
-        );
-        let plus_label = CefString::from("＋");
-        let plus = label_button_create(Some(&mut plus_delegate), Some(&plus_label))?;
-        let mut plus_view = View::from(&plus);
-        state.strip.add_child_view(Some(&mut plus_view));
+        state.move_plus_to_end();
         state.window.layout();
         Some(state)
     }
@@ -233,8 +235,88 @@ impl WindowTabState {
             title_button: button,
             close_button,
         });
+        self.move_plus_to_end();
         self.window.layout();
         true
+    }
+
+    fn move_plus_to_end(&mut self) {
+        let mut plus_view = View::from(&self.plus_button);
+        self.strip.remove_child_view(Some(&mut plus_view));
+        self.strip.add_child_view(Some(&mut plus_view));
+    }
+
+    fn rebuild_tab_button_order(&mut self) {
+        let mut plus_view = View::from(&self.plus_button);
+        self.strip.remove_child_view(Some(&mut plus_view));
+        for tab in &self.tabs {
+            let mut title = View::from(&tab.title_button);
+            let mut close = View::from(&tab.close_button);
+            self.strip.remove_child_view(Some(&mut title));
+            self.strip.remove_child_view(Some(&mut close));
+        }
+        for tab in &self.tabs {
+            let mut title = View::from(&tab.title_button);
+            let mut close = View::from(&tab.close_button);
+            self.strip.add_child_view(Some(&mut title));
+            self.strip_layout.set_flex_for_view(Some(&mut title), 1);
+            self.strip.add_child_view(Some(&mut close));
+        }
+        self.strip.add_child_view(Some(&mut plus_view));
+        self.window.layout();
+    }
+
+    /// Move the active tab within its pinned or unpinned section and save the order.
+    pub(super) fn move_active_tab(&mut self, direction: i32) -> bool {
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.tab_id == self.active_tab_id)
+        else {
+            return false;
+        };
+        let target_index = index as isize + direction.signum() as isize;
+        if target_index < 0 || target_index >= self.tabs.len() as isize {
+            return false;
+        }
+        let target_index = target_index as usize;
+        let active_id = self.tabs[index].tab_id.clone();
+        let target_id = self.tabs[target_index].tab_id.clone();
+
+        let saved = {
+            let Ok(mut context) = self.session_context.lock() else {
+                return false;
+            };
+            let Some(context) = context.as_mut() else {
+                return false;
+            };
+            if context.is_tab_pinned(&active_id) != context.is_tab_pinned(&target_id) {
+                return false;
+            }
+            let Ok(group_id) = context.group_id_for_tab(&active_id) else {
+                return false;
+            };
+            self.tabs.swap(index, target_index);
+            let ordered_ids = self
+                .tabs
+                .iter()
+                .map(|tab| tab.tab_id.clone())
+                .collect::<Vec<_>>();
+            match context.reorder_tabs(&group_id, &ordered_ids) {
+                Ok(()) => true,
+                Err(error) => {
+                    self.tabs.swap(index, target_index);
+                    eprintln!("Could not reorder browser tabs: {error}");
+                    false
+                }
+            }
+        };
+        if saved {
+            self.rebuild_tab_button_order();
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn activate_tab(&mut self, tab_id: &str) -> bool {
@@ -617,6 +699,22 @@ pub(super) fn activate_tab_in_window(
     } else {
         false
     }
+}
+
+pub(super) fn move_active_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+    direction: i32,
+) -> bool {
+    let Some(cell) = tab_state.upgrade() else {
+        return false;
+    };
+    let Ok(mut slot) = cell.lock() else {
+        return false;
+    };
+    let Some(state) = slot.as_mut() else {
+        return false;
+    };
+    state.move_active_tab(direction)
 }
 
 pub(super) fn close_active_tab_in_window(
