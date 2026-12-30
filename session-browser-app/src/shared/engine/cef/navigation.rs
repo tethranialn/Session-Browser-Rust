@@ -288,6 +288,7 @@ mod download_action_tests {
         ));
     }
 
+    #[test]
     fn library_action_routes_are_scoped_and_reject_malformed_values() {
         assert!(matches!(
             parse_library_action("https://session-browser.invalid/history/clear/week"),
@@ -320,6 +321,7 @@ mod download_action_tests {
         }
     }
 
+    #[test]
     fn download_action_routes_require_a_valid_kind_and_record_id() {
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
