@@ -610,11 +610,11 @@ mod download_action_tests {
     fn download_action_routes_require_a_valid_kind_and_record_id() {
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
-            Some(("download_123", false))
+            Some(("download_123", DownloadAction::Open))
         );
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/reveal/download_123"),
-            Some(("download_123", true))
+            Some(("download_123", DownloadAction::Reveal))
         );
         for invalid in [
             "https://session-browser.invalid/downloads/delete/download_123",
