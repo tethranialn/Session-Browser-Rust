@@ -39,6 +39,8 @@ pub enum WorkspaceError {
     UnsupportedSnapshotVersion,
     InvalidTabUrl,
     InvalidTabOrder,
+    InvalidGroupName,
+    InvalidGroupColor,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -62,6 +64,12 @@ impl fmt::Display for WorkspaceError {
             }
             Self::InvalidTabOrder => {
                 formatter.write_str("tab order must contain every tab in the group exactly once")
+            }
+            Self::InvalidGroupName => {
+                formatter.write_str("group names must contain 1 to 64 visible characters")
+            }
+            Self::InvalidGroupColor => {
+                formatter.write_str("group color must be a six-digit hexadecimal RGB value")
             }
         }
     }
@@ -119,9 +127,18 @@ impl BrowserWorkspace {
             GroupKind::NormalBrowser => {}
         }
 
+        let name = if id == "group_main" {
+            "Основная".to_owned()
+        } else if kind == GroupKind::Isolated {
+            format!("Изолированная — {}", domain.as_deref().unwrap_or("сессия"))
+        } else {
+            "Новая группа".to_owned()
+        };
         self.groups.push(WorkspaceGroup {
             id,
             kind,
+            name,
+            color: None,
             domain,
             tabs: Vec::new(),
         });
@@ -263,6 +280,42 @@ impl BrowserWorkspace {
         Ok(self.groups.remove(index))
     }
 
+    /// Rename a group after validating user-supplied text.
+    pub fn rename_group(&mut self, group_id: &str, name: &str) -> Result<(), WorkspaceError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return Err(WorkspaceError::InvalidGroupName);
+        }
+        let group = self.groups.iter_mut()
+            .find(|group| group.id == group_id)
+            .ok_or(WorkspaceError::GroupNotFound)?;
+        group.name = name.to_owned();
+        Ok(())
+    }
+
+    /// Set a six-digit RGB color or clear the current group color.
+    pub fn set_group_color(
+        &mut self,
+        group_id: &str,
+        color: Option<&str>,
+    ) -> Result<(), WorkspaceError> {
+        let normalized = match color.map(str::trim).filter(|value| !value.is_empty()) {
+            None => None,
+            Some(value) => {
+                let digits = value.strip_prefix('#').unwrap_or(value);
+                if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(WorkspaceError::InvalidGroupColor);
+                }
+                Some(format!("#{digits}").to_ascii_lowercase())
+            }
+        };
+        let group = self.groups.iter_mut()
+            .find(|group| group.id == group_id)
+            .ok_or(WorkspaceError::GroupNotFound)?;
+        group.color = normalized;
+        Ok(())
+    }
+
     /// Look up a tab by its stable identifier.
     pub fn tab(&self, tab_id: &str) -> Option<&WorkspaceTab> {
         self.find_tab(tab_id).map(|(_, tab)| tab)
@@ -362,6 +415,8 @@ impl BrowserWorkspace {
                 .map(|group| WorkspaceGroupSnapshot {
                     id: group.id.clone(),
                     kind: group.kind,
+                    name: group.name.clone(),
+                    color: group.color.clone(),
                     domain: group.domain.clone(),
                     tabs: group
                         .tabs
@@ -391,7 +446,13 @@ impl BrowserWorkspace {
         let mut workspace = Self::default();
         for group in snapshot.groups {
             let group_id = group.id;
+            let name = group.name;
+            let color = group.color;
             workspace.create_group(group_id.clone(), group.kind, group.domain)?;
+            if !name.trim().is_empty() {
+                workspace.rename_group(&group_id, &name)?;
+            }
+            workspace.set_group_color(&group_id, color.as_deref())?;
 
             for tab in group.tabs {
                 let tab_id = tab.id;
@@ -469,6 +530,28 @@ mod tests {
             ),
             Err(WorkspaceError::InvalidIsolatedDomain)
         );
+    }
+
+    #[test]
+    fn group_name_and_color_are_validated_and_persisted() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace.create_group("group_main", GroupKind::NormalBrowser, None).unwrap();
+        workspace.rename_group("group_main", "  Личное  ").unwrap();
+        workspace.set_group_color("group_main", Some("#5DBB9B")).unwrap();
+        assert_eq!(workspace.group("group_main").unwrap().name, "Личное");
+        assert_eq!(workspace.group("group_main").unwrap().color.as_deref(), Some("#5dbb9b"));
+        assert_eq!(workspace.rename_group("group_main", " "), Err(WorkspaceError::InvalidGroupName));
+        assert_eq!(workspace.set_group_color("group_main", Some("red")), Err(WorkspaceError::InvalidGroupColor));
+
+        let restored = BrowserWorkspace::restore_snapshot(workspace.snapshot_for_persistence()).unwrap();
+        assert_eq!(restored.group("group_main").unwrap().name, "Личное");
+        assert_eq!(restored.group("group_main").unwrap().color.as_deref(), Some("#5dbb9b"));
+
+        let legacy_json = r#"{"schema_version":1,"groups":[{"id":"group_main","kind":"normal_browser","domain":null,"tabs":[]}]}"#;
+        let legacy: WorkspaceSnapshot = serde_json::from_str(legacy_json).unwrap();
+        let migrated = BrowserWorkspace::restore_snapshot(legacy).unwrap();
+        assert_eq!(migrated.group("group_main").unwrap().name, "Основная");
+        assert_eq!(migrated.group("group_main").unwrap().color, None);
     }
 
     #[test]
@@ -768,6 +851,8 @@ mod tests {
             groups: vec![WorkspaceGroupSnapshot {
                 id: "group_locked".to_owned(),
                 kind: GroupKind::Isolated,
+                name: String::new(),
+                color: None,
                 domain: Some("not a valid domain".to_owned()),
                 tabs: Vec::new(),
             }],
@@ -846,6 +931,8 @@ mod tests {
             groups: vec![WorkspaceGroupSnapshot {
                 id: "group_main".to_owned(),
                 kind: GroupKind::NormalBrowser,
+                name: String::new(),
+                color: None,
                 domain: None,
                 tabs: vec![WorkspaceTabSnapshot {
                     id: "tab_unsafe".to_owned(),
@@ -864,6 +951,8 @@ mod tests {
             groups: vec![WorkspaceGroupSnapshot {
                 id: "group_chat".to_owned(),
                 kind: GroupKind::Isolated,
+                name: String::new(),
+                color: None,
                 domain: Some("chat.example".to_owned()),
                 tabs: vec![WorkspaceTabSnapshot {
                     id: "tab_chat".to_owned(),

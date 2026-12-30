@@ -173,6 +173,54 @@ impl SessionContext {
         &mut self.workspace
     }
 
+    pub fn workspace(&self) -> &BrowserWorkspace {
+        &self.workspace
+    }
+
+    pub fn create_named_group(
+        &mut self,
+        kind: GroupKind,
+        domain: Option<String>,
+        name: &str,
+        color: Option<&str>,
+    ) -> Result<String, Box<dyn Error>> {
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let sequence = NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed);
+        let group_id = format!("group_custom_{timestamp:x}_{sequence:x}");
+        self.workspace.create_group(group_id.clone(), kind, domain)?;
+        self.workspace.rename_group(&group_id, name)?;
+        self.workspace.set_group_color(&group_id, color)?;
+        self.save()?;
+        Ok(group_id)
+    }
+
+    pub fn rename_group(&mut self, group_id: &str, name: &str) -> Result<(), Box<dyn Error>> {
+        self.workspace.rename_group(group_id, name)?;
+        self.save()
+    }
+
+    pub fn set_group_color(
+        &mut self,
+        group_id: &str,
+        color: Option<&str>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.set_group_color(group_id, color)?;
+        self.save()
+    }
+
+    pub fn create_tab_in_group(
+        &mut self,
+        group_id: &str,
+        anonymous: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let tab_id = next_tab_id();
+        self.workspace.create_tab(group_id, tab_id.clone(), anonymous)?;
+        self.workspace.select_tab(&tab_id)?;
+        self.save()?;
+        Ok(tab_id)
+    }
+
+
     pub fn create_group(
         &mut self,
         group_id: impl Into<String>,

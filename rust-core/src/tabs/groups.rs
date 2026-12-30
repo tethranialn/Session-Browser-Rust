@@ -21,6 +21,8 @@ pub struct GroupRef {
 pub struct WorkspaceGroup {
     pub id: String,
     pub kind: GroupKind,
+    pub name: String,
+    pub color: Option<String>,
     pub domain: Option<String>,
     pub tabs: Vec<WorkspaceTab>,
 }
@@ -31,6 +33,10 @@ pub struct WorkspaceGroup {
 pub struct WorkspaceGroupSnapshot {
     pub id: String,
     pub kind: GroupKind,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
     pub domain: Option<String>,
     pub tabs: Vec<WorkspaceTabSnapshot>,
 }

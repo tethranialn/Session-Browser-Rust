@@ -1,10 +1,12 @@
 use crate::shared::{
+    application::open_group_in_new_window,
     engine::cef::handler::SessionHandler,
     sessions::SessionContext,
     storage::application_data_dir,
     ui::resources,
 };
 use cef::*;
+use session_browser_core::tabs::GroupKind;
 use url::Url;
 use session_browser_core::{
     core::settings::Theme,
@@ -223,6 +225,63 @@ wrap_request_handler! {
                     }
                 }
                 // One-shot command route; never allow it to load as a normal page.
+                return 1;
+            }
+
+            if let Some(action) = parse_group_action(&url) {
+                let authorized = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if authorized {
+                    match action {
+                        GroupAction::Open(group_id) => {
+                            let allowed = self.session_context.lock().is_ok_and(|guard| {
+                                guard.as_ref().is_some_and(|context| {
+                                    !context.is_anonymous_tab(&self.tab_id)
+                                        && context.workspace().group(&group_id).is_some()
+                                })
+                            });
+                            let runtime_style = browser.as_ref()
+                                .and_then(|browser| browser.host())
+                                .map(|host| host.runtime_style());
+                            if allowed {
+                                if let Some(runtime_style) = runtime_style {
+                                    open_group_in_new_window(
+                                        self.session_context.clone(),
+                                        self.inner.clone(),
+                                        &group_id,
+                                        runtime_style,
+                                    );
+                                }
+                            }
+                        }
+                        action => {
+                            match apply_group_action(&self.session_context, &self.tab_id, action) {
+                                Ok(page_url) => {
+                                    if let Ok(mut pages) = self.internal_pages.lock() {
+                                        if pages.len() >= 8 && !pages.contains(&page_url) {
+                                            pages.clear();
+                                        }
+                                        pages.insert(page_url.clone());
+                                    }
+                                    if let Some(frame) = frame {
+                                        let page_url = CefString::from(page_url.as_str());
+                                        frame.load_url(Some(&page_url));
+                                    }
+                                }
+                                Err(error) => eprintln!("Could not update workspace groups: {error}"),
+                            }
+                        }
+                    }
+                }
                 return 1;
             }
 
@@ -757,6 +816,38 @@ mod download_action_tests {
     }
 
     #[test]
+    fn group_routes_validate_create_rename_color_close_and_open() {
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/create?name=Work&kind=normal&domain="),
+            Some(GroupAction::Create { name: "Work".into(), kind: GroupKind::NormalBrowser, domain: None })
+        );
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/create?name=Chat&kind=isolated&domain=chat.example"),
+            Some(GroupAction::Create { name: "Chat".into(), kind: GroupKind::Isolated, domain: Some("chat.example".into()) })
+        );
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/rename?id=group_main&name=Personal"),
+            Some(GroupAction::Rename { id: "group_main".into(), name: "Personal".into() })
+        );
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/color/group_main/8999f7"),
+            Some(GroupAction::SetColor { id: "group_main".into(), color: Some("#8999f7".into()) })
+        );
+        assert_eq!(parse_group_action("https://session-browser.invalid/groups/open/group_main"),
+            Some(GroupAction::Open("group_main".into())));
+        for invalid in [
+            "https://session-browser.invalid/groups/create?name=&kind=normal&domain=",
+            "https://session-browser.invalid/groups/create?name=Chat&kind=isolated&domain=",
+            "https://session-browser.invalid/groups/create?name=Work&kind=normal&domain=example.com",
+            "https://session-browser.invalid/groups/rename?id=../state&name=Work",
+            "https://session-browser.invalid/groups/color/group_main/red",
+            "https://evil.invalid/groups/open/group_main",
+        ] {
+            assert!(parse_group_action(invalid).is_none());
+        }
+    }
+
+    #[test]
     fn settings_routes_accept_only_known_fields_and_safe_values() {
         assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/theme/light"),
@@ -1032,6 +1123,107 @@ fn apply_site_permission_action(
         &permissions,
         !context.is_anonymous_tab(tab_id),
     ))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum GroupAction {
+    Create { name: String, kind: GroupKind, domain: Option<String> },
+    Rename { id: String, name: String },
+    SetColor { id: String, color: Option<String> },
+    Close(String),
+    Open(String),
+}
+
+fn valid_group_id(value: &str) -> bool {
+    value.starts_with("group_")
+        && value.len() <= 96
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn parse_group_action(url: &str) -> Option<GroupAction> {
+    const ORIGIN: &str = "https://session-browser.invalid/";
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}groups/create?")) {
+        let values = parse_form_query(query, &["name", "kind", "domain"])?;
+        let name = values.get("name")?.trim().to_owned();
+        if name.is_empty() || name.chars().count() > 64 {
+            return None;
+        }
+        let kind = match values.get("kind")?.as_str() {
+            "normal" => GroupKind::NormalBrowser,
+            "isolated" => GroupKind::Isolated,
+            _ => return None,
+        };
+        let raw_domain = values.get("domain")?.trim();
+        let domain = if raw_domain.is_empty() { None } else { Some(raw_domain.to_owned()) };
+        if (kind == GroupKind::Isolated) != domain.is_some() {
+            return None;
+        }
+        return Some(GroupAction::Create { name, kind, domain });
+    }
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}groups/rename?")) {
+        let values = parse_form_query(query, &["id", "name"])?;
+        let id = values.get("id")?.clone();
+        let name = values.get("name")?.trim().to_owned();
+        if !valid_group_id(&id) || name.is_empty() || name.chars().count() > 64 {
+            return None;
+        }
+        return Some(GroupAction::Rename { id, name });
+    }
+    if let Some(path) = url.strip_prefix(&format!("{ORIGIN}groups/color/")) {
+        let mut parts = path.split('/');
+        let id = parts.next()?;
+        let raw = parts.next()?;
+        if parts.next().is_some() || !valid_group_id(id) {
+            return None;
+        }
+        let color = if raw == "clear" {
+            None
+        } else if raw.len() == 6 && raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            Some(format!("#{raw}"))
+        } else {
+            return None;
+        };
+        return Some(GroupAction::SetColor { id: id.to_owned(), color });
+    }
+    if let Some(id) = url.strip_prefix(&format!("{ORIGIN}groups/close/")) {
+        return valid_group_id(id).then(|| GroupAction::Close(id.to_owned()));
+    }
+    if let Some(id) = url.strip_prefix(&format!("{ORIGIN}groups/open/")) {
+        return valid_group_id(id).then(|| GroupAction::Open(id.to_owned()));
+    }
+    None
+}
+
+fn apply_group_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    action: GroupAction,
+) -> Result<String, Box<dyn Error>> {
+    let mut guard = session_context.lock()
+        .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+    let context = guard.as_mut()
+        .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+    if context.is_anonymous_tab(tab_id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "anonymous tabs cannot modify workspace groups",
+        ).into());
+    }
+    match action {
+        GroupAction::Create { name, kind, domain } => {
+            context.create_named_group(kind, domain, &name, None)?;
+        }
+        GroupAction::Rename { id, name } => context.rename_group(&id, &name)?,
+        GroupAction::SetColor { id, color } => context.set_group_color(&id, color.as_deref())?,
+        GroupAction::Close(id) => context.close_group(&id)?,
+        GroupAction::Open(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "group opening is handled by the browser adapter",
+            ).into());
+        }
+    }
+    Ok(resources::groups_page_url(context.workspace().groups(), true))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

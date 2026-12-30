@@ -121,6 +121,87 @@ fn site_permissions_page_html(
     )
 }
 
+/// Build the workspace group manager.
+pub fn groups_page_url(groups: &[WorkspaceGroup], can_edit: bool) -> String {
+    let html = groups_page_html(groups, can_edit);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn groups_page_html(groups: &[WorkspaceGroup], can_edit: bool) -> String {
+    let create_form = if can_edit {
+        r#"<form class="create-form" action="https://session-browser.invalid/groups/create" method="get">
+<h2>Создать группу</h2>
+<label>Название<input name="name" maxlength="64" required placeholder="Например, Работа"></label>
+<label>Тип<select name="kind"><option value="normal">Обычная</option><option value="isolated">Изолированная</option></select></label>
+<label>Домен для изоляции<input name="domain" maxlength="253" placeholder="chat.example"></label>
+<button type="submit">Создать</button>
+</form>
+<p class="note">Обычные группы используют основной профиль. В изолированной группе каждая вкладка получает отдельный Chromium-профиль с ограничением по домену.</p>"#
+    } else {
+        ""
+    };
+    let rows = if groups.is_empty() {
+        r#"<p class="empty">Групп пока нет.</p>"#.to_owned()
+    } else {
+        groups.iter().map(|group| render_group(group, can_edit)).collect::<String>()
+    };
+    library_page_html("Группы и сессии", &format!("{create_form}{rows}"))
+}
+
+fn render_group(group: &WorkspaceGroup, can_edit: bool) -> String {
+    let id = escape_html(&group.id);
+    let color = escape_html(group.color.as_deref().unwrap_or("#69748d"));
+    let kind = match group.kind {
+        GroupKind::NormalBrowser => "Обычная группа",
+        GroupKind::Isolated => "Изолированная группа",
+    };
+    let domain = escape_html(group.domain.as_deref().unwrap_or("Общий профиль"));
+    let tabs = if group.tabs.is_empty() {
+        r#"<p class="empty">Вкладок нет. Откройте группу, чтобы создать первую.</p>"#.to_owned()
+    } else {
+        group.tabs.iter().map(|tab| format!(
+            r#"<div class="group-tab"><strong>{}</strong><small>{}</small></div>"#,
+            escape_html(&tab.title),
+            escape_html(tab.url.as_deref().unwrap_or("Новая вкладка")),
+        )).collect::<String>()
+    };
+    let controls = if can_edit {
+        let close = if group.tabs.is_empty() {
+            format!(r#"<a class="remove" href="https://session-browser.invalid/groups/close/{id}">Удалить пустую группу</a>"#)
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<div class="bookmark-controls"><a href="https://session-browser.invalid/groups/open/{id}">Открыть группу</a>{close}</div>
+<form class="edit-form" action="https://session-browser.invalid/groups/rename" method="get">
+<input type="hidden" name="id" value="{id}">
+<label>Название<input name="name" maxlength="64" required value="{}"></label>
+<button type="submit">Переименовать</button>
+</form>
+<div class="bookmark-controls">
+<a href="https://session-browser.invalid/groups/color/{id}/8999f7">Лавандовый</a>
+<a href="https://session-browser.invalid/groups/color/{id}/5dbb9b">Зелёный</a>
+<a href="https://session-browser.invalid/groups/color/{id}/e0a34a">Янтарный</a>
+<a href="https://session-browser.invalid/groups/color/{id}/d98bd6">Розовый</a>
+<a href="https://session-browser.invalid/groups/color/{id}/clear">Сбросить цвет</a>
+</div>"#,
+            escape_html(&group.name),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<article class="row group-card" style="border-left:4px solid {color}">
+<strong>{}</strong><small>{kind} · {domain} · {} вкладок</small>
+<div class="group-tabs">{tabs}</div>{controls}
+</article>"#,
+        escape_html(&group.name),
+        group.tabs.len(),
+    )
+}
+
 /// Build the browser identity manager without exposing saved password material.
 pub fn accounts_page_url(accounts: &AccountStore, can_edit: bool) -> String {
     let html = accounts_page_html(accounts.as_slice(), can_edit);
@@ -494,6 +575,10 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .create-form input, .edit-form input {{ box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #454d61; border-radius: 8px; background: #11131a; color: #eef0f7; font: inherit; font-size: 13px; }}
 .create-form button, .edit-form button {{ padding: 9px 13px; border: 1px solid #6678aa; border-radius: 8px; background: #303b5d; color: #fff; cursor: pointer; }}
 .bookmark-controls {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }}
+.group-card {{ padding-left: 14px; }}
+.group-tabs {{ margin: 10px 0; display: grid; gap: 6px; }}
+.group-tab {{ display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border: 1px solid #343949; border-radius: 8px; background: #171b25; }}
+.group-tab small {{ overflow-wrap: anywhere; }}
 .library-tools {{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0 16px; }}
 .library-tools input {{ flex: 1 1 240px; min-width: 180px; padding: 10px 12px; border: 1px solid #454d61; border-radius: 9px; background: #1b1f2a; color: #eef0f7; font: inherit; }}
 .library-tools button {{ padding: 10px 13px; border: 1px solid #6678aa; border-radius: 9px; background: #303b5d; color: #fff; cursor: pointer; }}
@@ -810,6 +895,32 @@ mod tests {
         assert!(!private.contains("bookmark-filter"));
         assert!(!private.contains("export-bookmarks"));
         assert!(!private.contains("bookmarks/add"));
+    }
+
+    #[test]
+    fn group_manager_has_editable_and_read_only_views() {
+        let groups = vec![WorkspaceGroup {
+            id: "group_main".into(),
+            kind: GroupKind::NormalBrowser,
+            name: "<Личное>".into(),
+            color: Some("#5dbb9b".into()),
+            domain: None,
+            tabs: Vec::new(),
+        }];
+        let editable = groups_page_html(&groups, true);
+        assert!(editable.contains("groups/create"));
+        assert!(editable.contains("groups/rename"));
+        assert!(editable.contains("groups/color/group_main/5dbb9b"));
+        assert!(editable.contains("groups/open/group_main"));
+        assert!(editable.contains("groups/close/group_main"));
+        assert!(editable.contains("&lt;Личное&gt;"));
+
+        let read_only = groups_page_html(&groups, false);
+        assert!(!read_only.contains("groups/create"));
+        assert!(!read_only.contains("groups/rename"));
+        assert!(!read_only.contains("groups/color/"));
+        assert!(!read_only.contains("groups/open/"));
+        assert!(!read_only.contains("groups/close/"));
     }
 
     #[test]
