@@ -169,6 +169,16 @@ impl SessionContext {
         self.workspace.select_tab(tab_id)
     }
 
+    /// Persist the new order of all tabs in a workspace group.
+    pub fn reorder_tabs(
+        &mut self,
+        group_id: &str,
+        ordered_tab_ids: &[String],
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace.reorder_tabs(group_id, ordered_tab_ids)?;
+        self.save()
+    }
+
     pub fn update_tab_navigation(
         &mut self,
         tab_id: &str,

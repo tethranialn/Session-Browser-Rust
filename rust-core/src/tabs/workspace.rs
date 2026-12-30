@@ -12,7 +12,7 @@ use crate::{
     },
     IdentityError, ProfileIdentity,
 };
-use std::fmt;
+use std::{collections::{HashMap, HashSet}, fmt};
 use url::Url;
 
 /// Current in-memory workspace. It does not write state to disk.
@@ -35,6 +35,7 @@ pub enum WorkspaceError {
     InvalidIsolatedDomain,
     UnsupportedSnapshotVersion,
     InvalidTabUrl,
+    InvalidTabOrder,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -55,6 +56,9 @@ impl fmt::Display for WorkspaceError {
             }
             Self::InvalidTabUrl => {
                 formatter.write_str("persisted tab URL violates the browser navigation policy")
+            }
+            Self::InvalidTabOrder => {
+                formatter.write_str("tab order must contain every tab in the group exactly once")
             }
         }
     }
@@ -166,6 +170,47 @@ impl BrowserWorkspace {
             return Err(WorkspaceError::TabNotFound);
         }
         self.active_tab_id = Some(tab_id.to_owned());
+        Ok(())
+    }
+
+    /// Reorder every tab in a group without changing the active selection.
+    ///
+    /// The new order must be a complete permutation of the group's current tab
+    /// IDs. Requiring a full permutation prevents a stale drag-and-drop view
+    /// from silently dropping tabs or duplicating entries.
+    pub fn reorder_tabs(
+        &mut self,
+        group_id: &str,
+        ordered_tab_ids: &[String],
+    ) -> Result<(), WorkspaceError> {
+        let group = self
+            .groups
+            .iter_mut()
+            .find(|group| group.id == group_id)
+            .ok_or(WorkspaceError::GroupNotFound)?;
+
+        let current_ids: HashSet<&str> = group
+            .tabs
+            .iter()
+            .map(|tab| tab.identity.id.as_str())
+            .collect();
+        let requested_ids: HashSet<&str> =
+            ordered_tab_ids.iter().map(String::as_str).collect();
+        if ordered_tab_ids.len() != group.tabs.len()
+            || requested_ids.len() != ordered_tab_ids.len()
+            || requested_ids != current_ids
+        {
+            return Err(WorkspaceError::InvalidTabOrder);
+        }
+
+        let positions: HashMap<&str, usize> = ordered_tab_ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (id.as_str(), index))
+            .collect();
+        group
+            .tabs
+            .sort_by_key(|tab| positions[tab.identity.id.as_str()]);
         Ok(())
     }
 
@@ -420,6 +465,78 @@ mod tests {
                 Some("not a domain".to_owned())
             ),
             Err(WorkspaceError::InvalidIsolatedDomain)
+        );
+    }
+
+    #[test]
+    fn reordering_tabs_persists_the_requested_order_and_keeps_selection() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        for id in ["tab_one", "tab_two", "tab_three"] {
+            workspace.create_tab("group_main", id, false).unwrap();
+        }
+        workspace.select_tab("tab_two").unwrap();
+
+        workspace
+            .reorder_tabs(
+                "group_main",
+                &["tab_three", "tab_one", "tab_two"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+
+        let ordered = workspace.groups()[0]
+            .tabs
+            .iter()
+            .map(|tab| tab.identity.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ordered, ["tab_three", "tab_one", "tab_two"]);
+        assert_eq!(workspace.active_tab_id(), Some("tab_two"));
+        let snapshot = workspace.snapshot_for_persistence();
+        let saved_order = snapshot.groups[0]
+            .tabs
+            .iter()
+            .map(|tab| tab.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(saved_order, ["tab_three", "tab_one", "tab_two"]);
+    }
+
+    #[test]
+    fn invalid_tab_reorders_are_rejected_without_mutating_the_group() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace.create_tab("group_main", "tab_one", false).unwrap();
+        workspace.create_tab("group_main", "tab_two", false).unwrap();
+
+        let duplicate = vec!["tab_one".to_owned(), "tab_one".to_owned()];
+        assert_eq!(
+            workspace.reorder_tabs("group_main", &duplicate),
+            Err(WorkspaceError::InvalidTabOrder)
+        );
+        let missing = vec!["tab_one".to_owned()];
+        assert_eq!(
+            workspace.reorder_tabs("group_main", &missing),
+            Err(WorkspaceError::InvalidTabOrder)
+        );
+        let foreign = vec!["tab_one".to_owned(), "tab_foreign".to_owned()];
+        assert_eq!(
+            workspace.reorder_tabs("group_main", &foreign),
+            Err(WorkspaceError::InvalidTabOrder)
+        );
+        assert_eq!(
+            workspace
+                .groups()[0]
+                .tabs
+                .iter()
+                .map(|tab| tab.identity.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tab_one", "tab_two"]
         );
     }
 
