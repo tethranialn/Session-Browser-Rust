@@ -1374,6 +1374,7 @@ fn apply_settings_action(
         ).into());
     }
 
+    let zoom_changed = matches!(&action, SettingsAction::Zoom(_));
     let settings = context.settings_mut();
     match action {
         SettingsAction::Theme(theme) => settings.theme = theme,
@@ -1403,7 +1404,7 @@ fn apply_settings_action(
     let page_url = resources::settings_page_url(context.settings());
     drop(guard);
 
-    if matches!(action, SettingsAction::Zoom(_)) {
+    if zoom_changed {
         if let Ok(mut inner) = inner.lock() {
             inner.set_global_zoom_ratio(zoom);
         }
