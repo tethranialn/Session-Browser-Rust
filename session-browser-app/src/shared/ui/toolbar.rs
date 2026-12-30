@@ -1,5 +1,5 @@
 //! Address bar input normalization and safe search fallback.
-use session_browser_core::core::security::{parse_web_url, UrlPolicyError};
+use session_browser_core::core::{security::{parse_web_url, UrlPolicyError}, settings::SearchProvider};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AddressAction {
@@ -51,6 +51,10 @@ pub fn resolve_address_input(value: &str) -> Result<AddressAction, AddressInputE
 }
 
 pub fn search_url(query: &str) -> String {
+    search_url_with_provider(SearchProvider::Google, query)
+}
+
+pub fn search_url_with_provider(provider: SearchProvider, query: &str) -> String {
     let encoded = query
         .bytes()
         .map(|byte| match byte {
@@ -61,7 +65,11 @@ pub fn search_url(query: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect::<String>();
-    format!("https://www.google.com/search?q={encoded}")
+    match provider {
+        SearchProvider::Google => format!("https://www.google.com/search?q={encoded}"),
+        SearchProvider::Bing => format!("https://www.bing.com/search?q={encoded}"),
+        SearchProvider::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +101,24 @@ mod tests {
         assert_eq!(
             resolve_address_input("https://user:pass@example.com"),
             Err(AddressInputError::CredentialsNotAllowed)
+        );
+    }
+
+    #[test]
+    fn search_url_uses_the_selected_provider_without_changing_query_encoding() {
+        let query = "rust browser";
+
+        assert_eq!(
+            search_url_with_provider(SearchProvider::Google, query),
+            "https://www.google.com/search?q=rust+browser"
+        );
+        assert_eq!(
+            search_url_with_provider(SearchProvider::Bing, query),
+            "https://www.bing.com/search?q=rust+browser"
+        );
+        assert_eq!(
+            search_url_with_provider(SearchProvider::DuckDuckGo, query),
+            "https://duckduckgo.com/?q=rust+browser"
         );
     }
 

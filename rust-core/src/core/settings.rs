@@ -9,6 +9,42 @@ pub enum Theme {
     System,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchProvider {
+    #[default]
+    Google,
+    Bing,
+    DuckDuckGo,
+}
+
+impl SearchProvider {
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::Bing => "bing",
+            Self::DuckDuckGo => "duckduckgo",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::Bing => "Bing",
+            Self::DuckDuckGo => "DuckDuckGo",
+        }
+    }
+
+    pub fn from_slug(value: &str) -> Option<Self> {
+        match value {
+            "google" => Some(Self::Google),
+            "bing" => Some(Self::Bing),
+            "duckduckgo" => Some(Self::DuckDuckGo),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelPosition {
@@ -23,6 +59,7 @@ pub struct BrowserSettings {
     pub zoom: f32,
     pub language: String,
     pub accent_color: String,
+    pub search_provider: SearchProvider,
     pub auto_suspend_enabled: bool,
     pub auto_suspend_minutes: u16,
     pub panel_position: PanelPosition,
@@ -54,6 +91,7 @@ impl Default for BrowserSettings {
             zoom: 1.0,
             language: "ru".into(),
             accent_color: "#8999f7".into(),
+            search_provider: SearchProvider::Google,
             auto_suspend_enabled: false,
             auto_suspend_minutes: 30,
             panel_position: PanelPosition::Top,
@@ -149,6 +187,7 @@ mod tests {
         assert_eq!(settings.theme, Theme::Dark);
         assert!(settings.sidebar_enabled && settings.player_enabled);
         assert_eq!(settings.auto_suspend_minutes, 30);
+        assert_eq!(settings.search_provider, SearchProvider::Google);
         assert!(settings.keep_signed_in);
     }
 
@@ -189,6 +228,19 @@ mod tests {
         };
         settings.normalize();
         assert_eq!(settings.hidden_widgets, vec!["clock", "weather"]);
+    }
+
+    #[test]
+    fn old_settings_default_to_google_and_search_provider_round_trips() {
+        let old: BrowserSettings =
+            serde_json::from_str(r#"{"theme":"light","zoom":1.2}"#).unwrap();
+        assert_eq!(old.search_provider, SearchProvider::Google);
+
+        let mut current = old;
+        current.search_provider = SearchProvider::DuckDuckGo;
+        let json = serde_json::to_string(&current).unwrap();
+        let restored: BrowserSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.search_provider, SearchProvider::DuckDuckGo);
     }
 
     #[test]

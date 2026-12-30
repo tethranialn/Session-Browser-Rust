@@ -4,10 +4,10 @@ use crate::shared::{
     application::open_new_browser_window_at_url,
     engine::cef::SessionHandler,
     sessions::SessionContext,
-    ui::{resources, toolbar::search_url},
+    ui::{resources, toolbar::search_url_with_provider},
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
-use session_browser_core::permissions::canonical_origin;
+use session_browser_core::{permissions::canonical_origin, core::settings::SearchProvider};
 use std::{
     io::{self, Write},
     process::{Command, Stdio},
@@ -238,10 +238,13 @@ wrap_context_menu_handler! {
             let selection = CefString::from(&params.selection_text()).to_string();
             if !selection.trim().is_empty() {
                 let query = selection.trim().chars().take(64).collect::<String>();
-                let label = CefString::from(format!("Искать «{query}» в Google").as_str());
+                let provider = selected_search_provider(&self.session_context);
+                let label = CefString::from(
+                    format!("Искать «{query}» в {}", provider.label()).as_str(),
+                );
                 model.add_separator();
                 model.add_item(MENU_SEARCH_SELECTION, Some(&label));
-                let search = search_url(&query);
+                let search = search_url_with_provider(provider, &query);
                 model.set_enabled(
                     MENU_SEARCH_SELECTION,
                     if allowed_group_url(&self.session_context, &self.tab_id, &search) { 1 } else { 0 },
@@ -610,7 +613,8 @@ wrap_context_menu_handler! {
                     };
                     let selection = CefString::from(&params.selection_text()).to_string();
                     let query = selection.trim().chars().take(MAX_SEARCH_QUERY_CHARS).collect::<String>();
-                    let search = search_url(&query);
+                    let provider = selected_search_provider(&self.session_context);
+                    let search = search_url_with_provider(provider, &query);
                     if allowed_group_url(&self.session_context, &self.tab_id, &search) {
                         if let Some(frame) = browser.main_frame() {
                             let url = CefString::from(search.as_str());
@@ -623,6 +627,20 @@ wrap_context_menu_handler! {
             }
         }
     }
+}
+
+fn selected_search_provider(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+) -> SearchProvider {
+    session_context
+        .lock()
+        .ok()
+        .and_then(|context| {
+            context
+                .as_ref()
+                .map(|context| context.settings().search_provider)
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

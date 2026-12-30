@@ -9,7 +9,7 @@ use cef::*;
 use session_browser_core::tabs::GroupKind;
 use url::Url;
 use session_browser_core::{
-    core::settings::Theme,
+    core::settings::{SearchProvider, Theme},
     data::{downloads::sanitize_download_file_name, DownloadStatus},
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
     permissions::{PermissionDecision, PermissionName, canonical_origin},
@@ -862,6 +862,14 @@ mod download_action_tests {
             Some(SettingsAction::AccentColor("#5dbb9b".to_owned()))
         );
         assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/search-provider/duckduckgo"),
+            Some(SettingsAction::SearchProvider(SearchProvider::DuckDuckGo))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/search-provider/evil"),
+            None
+        );
+        assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/sidebar/0"),
             Some(SettingsAction::Boolean(SettingsBoolean::Sidebar, false))
         );
@@ -1246,6 +1254,7 @@ enum SettingsAction {
     Theme(Theme),
     Language(String),
     AccentColor(String),
+    SearchProvider(SearchProvider),
     Boolean(SettingsBoolean, bool),
     AutoSuspendMinutes(u16),
     SidePanelWidth(u16),
@@ -1280,6 +1289,8 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
             }
             Some(SettingsAction::AccentColor(format!("#{value}")))
         }
+        "search-provider" => SearchProvider::from_slug(value)
+            .map(SettingsAction::SearchProvider),
         "sidebar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Sidebar, enabled)),
         "player" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Player, enabled)),
         "widgets" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Widgets, enabled)),
@@ -1340,6 +1351,7 @@ fn apply_settings_action(
         SettingsAction::Theme(theme) => settings.theme = theme,
         SettingsAction::Language(language) => settings.language = language,
         SettingsAction::AccentColor(color) => settings.accent_color = color,
+        SettingsAction::SearchProvider(provider) => settings.search_provider = provider,
         SettingsAction::Boolean(field, enabled) => match field {
             SettingsBoolean::Sidebar => settings.sidebar_enabled = enabled,
             SettingsBoolean::Player => settings.player_enabled = enabled,

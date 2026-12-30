@@ -5,6 +5,7 @@ use session_browser_core::{
     data::{Account, Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
     permissions::{PermissionDecision, PermissionName},
+    core::settings::SearchProvider,
 };
 
 const MAX_START_PAGE_BOOKMARKS: usize = 12;
@@ -283,6 +284,22 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     .map(|(value, label, active)| setting_option("language", value, label, *active))
     .collect::<String>();
 
+    let search_provider_options = [
+        SearchProvider::Google,
+        SearchProvider::Bing,
+        SearchProvider::DuckDuckGo,
+    ]
+    .iter()
+    .map(|provider| {
+        setting_option(
+            "search-provider",
+            provider.slug(),
+            provider.label(),
+            settings.search_provider == *provider,
+        )
+    })
+    .collect::<String>();
+
     let accent_options = [
         ("8999f7", "Лавандовый"),
         ("5dbb9b", "Зелёный"),
@@ -382,6 +399,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 <div class="setting"><span class="label">Тема</span><div class="options">{theme_options}</div></div>
 <div class="setting"><span class="label">Язык</span><div class="options">{language_options}</div></div>
 <div class="setting"><span class="label">Акцентный цвет</span><div class="options">{accent_options}</div></div>
+<div class="setting"><span class="label">Поисковая система</span><div class="options">{search_provider_options}</div></div>
 </section>
 <section><h2>Интерфейс</h2>{boolean_options}
 <div class="setting"><span class="label">Ширина боковой панели</span><div class="options">{width_options}</div></div>
@@ -389,7 +407,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 </section>
 <section><h2>Производительность и запуск</h2>
 <div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
-<p class="note">Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок и применение внешнего оформления будут подключены отдельным этапом. Анонимные профили всегда остаются непостоянными.</p>
+<p class="note">Поисковая система применяется к поиску выделенного текста из контекстного меню. Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок и применение внешнего оформления будут подключены отдельным этапом. Анонимные профили всегда остаются непостоянными.</p>
 </section>
 </body>
 </html>"#,
@@ -864,6 +882,19 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
+
+    #[test]
+    fn settings_page_exposes_all_supported_search_providers() {
+        let mut settings = BrowserSettings::default();
+        settings.search_provider = SearchProvider::Bing;
+        let html = settings_page_html(&settings);
+
+        assert!(html.contains("search-provider/google"));
+        assert!(html.contains("search-provider/bing"));
+        assert!(html.contains("search-provider/duckduckgo"));
+        assert!(html.contains("Поисковая система"));
+        assert!(html.contains("search-provider/bing\">Bing</a>"));
+    }
 
     #[test]
     fn site_permission_page_shows_scoped_decisions_and_hides_mutations_in_private_tabs() {
