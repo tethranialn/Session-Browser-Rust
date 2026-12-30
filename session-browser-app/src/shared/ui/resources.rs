@@ -500,7 +500,7 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .library-tools .count {{ color: #929bb0; font-size: 12px; }}
 .bookmark-controls a {{ color: #aebcff; font-size: 12px; }}
 .edit-form {{ margin: 4px 0 0; padding: 10px; }}
-a {{ color: inherit; text-decoration: none; }
+a {{ color: inherit; text-decoration: none; }}
 </style>
 </head>
 <body>

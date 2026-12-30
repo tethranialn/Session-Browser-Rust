@@ -3,7 +3,6 @@ use super::{
     tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
 };
 use crate::shared::{sessions::SessionContext, ui::branding};
-use super::download::DownloadControlAction;
 use session_browser_core::data::DownloadRecord;
 use cef::*;
 use std::{
