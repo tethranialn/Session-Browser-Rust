@@ -35,6 +35,15 @@ impl SearchProvider {
         }
     }
 
+    /// Static GET form endpoint used by the bundled start page.
+    pub const fn search_form_action(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/search",
+            Self::Bing => "https://www.bing.com/search",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+        }
+    }
+
     pub fn from_slug(value: &str) -> Option<Self> {
         match value {
             "google" => Some(Self::Google),

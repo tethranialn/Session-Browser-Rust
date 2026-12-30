@@ -174,6 +174,7 @@ wrap_browser_process_handler! {
                 open_start_page,
                 library,
                 anonymous_tab,
+                search_provider,
             ) = {
                 let mut session_context = self
                     .session_context
@@ -197,6 +198,7 @@ wrap_browser_process_handler! {
                 let open_start_page = session_context.settings().open_start_page_on_startup;
                 let library = session_context.library().clone();
                 let anonymous_tab = session_context.is_anonymous_tab(&active_tab_id);
+                let search_provider = session_context.settings().search_provider;
                 let request_context = session_context
                     .context_for_tab(&active_tab_id)
                     .expect("Failed to create the initial CEF request context")
@@ -208,6 +210,7 @@ wrap_browser_process_handler! {
                     open_start_page,
                     library,
                     anonymous_tab,
+                    search_provider,
                 )
             };
 
@@ -216,7 +219,7 @@ wrap_browser_process_handler! {
             let _handler =
                 SessionHandler::new(use_alloy_style, self.session_context.clone());
             let internal_start_page_url =
-                resources::start_page_url(&library, !anonymous_tab);
+                resources::start_page_url_with_provider(&library, !anonymous_tab, search_provider);
             let mut client = self
                 .client_for_tab(&active_tab_id, &internal_start_page_url)
                 .expect("Failed to create the initial CEF client");
@@ -408,7 +411,7 @@ pub(super) fn open_new_browser_window_at_url(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url(context.library(), !anonymous);
+        let start_page_url = resources::start_page_url_with_provider(context.library(), !anonymous, context.settings().search_provider);
         let url_to_load = initial_url.unwrap_or_else(|| start_page_url.clone());
         (tab_id, navigation_policy, request_context, start_page_url, url_to_load)
     };
@@ -497,7 +500,7 @@ pub(super) fn open_isolated_group_window(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url(context.library(), true);
+        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
         (group_id, tab_id, navigation_policy, request_context, start_page_url)
     };
 
@@ -588,7 +591,7 @@ pub(super) fn open_group_in_new_window(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url(context.library(), true);
+        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
         (tab_id, navigation_policy, request_context, start_page_url)
     };
 
@@ -676,7 +679,7 @@ pub(super) fn reopen_closed_browser_tab(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url(context.library(), true);
+        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
         let url_to_load = context
             .tab_url(&tab_id)
             .map(str::to_owned)

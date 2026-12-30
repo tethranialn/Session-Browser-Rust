@@ -14,7 +14,16 @@ const MAX_START_PAGE_HISTORY: usize = 8;
 /// Build a browser-owned offline start page with the current profile library.
 /// Anonymous tabs can see bookmarks but never receive regular browsing history.
 pub fn start_page_url(library: &BrowserLibrary, show_history: bool) -> String {
-    let html = start_page_html(library, show_history);
+    start_page_url_with_provider(library, show_history, SearchProvider::Google)
+}
+
+/// Build the bundled start page using the saved search provider.
+pub fn start_page_url_with_provider(
+    library: &BrowserLibrary,
+    show_history: bool,
+    search_provider: SearchProvider,
+) -> String {
+    let html = start_page_html(library, show_history, search_provider);
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
@@ -811,7 +820,11 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn start_page_html(library: &BrowserLibrary, show_history: bool) -> String {
+fn start_page_html(
+    library: &BrowserLibrary,
+    show_history: bool,
+    search_provider: SearchProvider,
+) -> String {
     let template = include_str!("../../../resources/home.html");
     let stylesheet = include_str!("../../../resources/home.css");
     let bookmarks = if library.bookmarks.as_slice().is_empty() {
@@ -844,6 +857,10 @@ fn start_page_html(library: &BrowserLibrary, show_history: bool) -> String {
         .replace(
             "<!-- session-browser-css -->",
             &format!("<style>{stylesheet}</style>"),
+        )
+        .replace(
+            "<!-- session-browser-search-action -->",
+            search_provider.search_form_action(),
         )
         .replace("<!-- session-browser-bookmarks -->", &bookmarks)
         .replace("<!-- session-browser-history -->", &history)
@@ -882,6 +899,22 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
+
+    #[test]
+    fn start_page_uses_saved_search_provider_and_hides_private_history() {
+        let library = BrowserLibrary::default();
+        for (provider, expected) in [
+            (SearchProvider::Google, "https://www.google.com/search"),
+            (SearchProvider::Bing, "https://www.bing.com/search"),
+            (SearchProvider::DuckDuckGo, "https://duckduckgo.com/"),
+        ] {
+            let regular = start_page_html(&library, true, provider);
+            assert!(regular.contains(&format!("action=\"{expected}\"")));
+            assert!(!regular.contains("session-browser-search-action"));
+            let private = start_page_html(&library, false, provider);
+            assert!(private.contains("История скрыта в анонимной вкладке"));
+        }
+    }
 
     #[test]
     fn settings_page_exposes_all_supported_search_providers() {
