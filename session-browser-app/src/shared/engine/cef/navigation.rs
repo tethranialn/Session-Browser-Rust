@@ -10,12 +10,15 @@ use session_browser_core::{
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     error::Error,
     fs,
     path::Path,
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -334,6 +337,37 @@ mod download_action_tests {
             Some(LibraryAction::RemoveBookmark("bookmark_one".into()))
         );
         assert_eq!(
+            parse_library_action("https://session-browser.invalid/bookmarks/add?url=https%3A%2F%2Fexample.com%2F&title=Example+page&folder=Work"),
+            Some(LibraryAction::AddBookmark {
+                url: "https://example.com/".into(),
+                title: "Example page".into(),
+                folder: Some("Work".into()),
+            })
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/bookmarks/update?id=bookmark_one&title=New+title&folder=Research"),
+            Some(LibraryAction::UpdateBookmark {
+                id: "bookmark_one".into(),
+                title: "New title".into(),
+                folder: Some("Research".into()),
+            })
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/bookmarks/move/bookmark_one/down"),
+            Some(LibraryAction::MoveBookmark {
+                id: "bookmark_one".into(),
+                direction: BookmarkMoveDirection::Down,
+            })
+        );
+        for invalid in [
+            "https://session-browser.invalid/bookmarks/add?url=javascript%3Aalert(1)&title=X&folder=",
+            "https://session-browser.invalid/bookmarks/add?url=https%3A%2F%2Fexample.com&title=One&title=Two&folder=",
+            "https://session-browser.invalid/bookmarks/update?id=../state&title=X&folder=",
+            "https://session-browser.invalid/bookmarks/move/bookmark_one/sideways",
+        ] {
+            assert!(parse_library_action(invalid).is_none());
+        }
+        assert_eq!(
             parse_library_action("https://session-browser.invalid/history/remove/68747470733a2f2f6578616d706c652e636f6d"),
             Some(LibraryAction::RemoveHistory("https://example.com".into()))
         );
@@ -563,9 +597,40 @@ fn apply_settings_action(
 enum LibraryAction {
     RemoveHistory(String),
     ClearHistory(HistoryClearScope),
+    AddBookmark {
+        url: String,
+        title: String,
+        folder: Option<String>,
+    },
+    UpdateBookmark {
+        id: String,
+        title: String,
+        folder: Option<String>,
+    },
+    MoveBookmark {
+        id: String,
+        direction: BookmarkMoveDirection,
+    },
     RemoveBookmark(String),
     RemoveDownload(String),
     ClearFinishedDownloads,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BookmarkMoveDirection {
+    Up,
+    Down,
+}
+
+static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_bookmark_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_BOOKMARK_ID.fetch_add(1, Ordering::Relaxed);
+    format!("bookmark_{timestamp:x}_{sequence:x}")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -586,7 +651,119 @@ fn is_authorized_action_source(
     is_main_frame && user_gesture && registered_pages.contains(frame_url)
 }
 
+fn parse_form_query(query: &str, allowed_fields: &[&str]) -> Option<HashMap<String, String>> {
+    if query.is_empty() || query.len() > 8192 {
+        return None;
+    }
+    let mut values = HashMap::new();
+    for pair in query.split('&') {
+        let (key, raw_value) = pair.split_once('=')?;
+        let key = decode_query_component(key)?;
+        let value = decode_query_component(raw_value)?;
+        if !allowed_fields.contains(&key.as_str()) || values.insert(key, value).is_some() {
+            return None;
+        }
+    }
+    if values.len() != allowed_fields.len() {
+        return None;
+    }
+    Some(values)
+}
+
+fn decode_query_component(value: &str) -> Option<String> {
+    if value.len() > 4096 {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            b'%' => {
+                let high = *bytes.get(index + 1)?;
+                let low = *bytes.get(index + 2)?;
+                let high = (high as char).to_digit(16)? as u8;
+                let low = (low as char).to_digit(16)? as u8;
+                decoded.push((high << 4) | low);
+                index += 3;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    let decoded = String::from_utf8(decoded).ok()?;
+    if decoded.chars().any(char::is_control) {
+        return None;
+    }
+    Some(decoded)
+}
+
+fn is_bookmark_id(value: &str) -> bool {
+    value.starts_with("bookmark_")
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 fn parse_library_action(url: &str) -> Option<LibraryAction> {
+    const ORIGIN: &str = "https://session-browser.invalid/";
+
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}bookmarks/add?")) {
+        let values = parse_form_query(query, &["url", "title", "folder"])?;
+        let url = values.get("url")?.trim().to_owned();
+        if url.is_empty() || url.len() > 2048 {
+            return None;
+        }
+        let title = values.get("title").cloned().unwrap_or_default();
+        let folder = values.get("folder").cloned().filter(|value| !value.trim().is_empty());
+        if title.chars().count() > 300 || folder.as_ref().is_some_and(|value| value.chars().count() > 120) {
+            return None;
+        }
+        return Some(LibraryAction::AddBookmark { url, title, folder });
+    }
+
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}bookmarks/update?")) {
+        let values = parse_form_query(query, &["id", "title", "folder"])?;
+        let id = values.get("id")?.clone();
+        if !is_bookmark_id(&id) {
+            return None;
+        }
+        let title = values.get("title")?.clone();
+        let folder = values.get("folder")?.clone();
+        if title.chars().count() > 300 || folder.chars().count() > 120 {
+            return None;
+        }
+        return Some(LibraryAction::UpdateBookmark {
+            id,
+            title,
+            folder: (!folder.trim().is_empty()).then_some(folder),
+        });
+    }
+
+    if let Some(path) = url.strip_prefix(&format!("{ORIGIN}bookmarks/move/")) {
+        let mut parts = path.split('/');
+        let id = parts.next()?;
+        let direction = match parts.next()? {
+            "up" => BookmarkMoveDirection::Up,
+            "down" => BookmarkMoveDirection::Down,
+            _ => return None,
+        };
+        if parts.next().is_some() || !is_bookmark_id(id) {
+            return None;
+        }
+        return Some(LibraryAction::MoveBookmark {
+            id: id.to_owned(),
+            direction,
+        });
+    }
+
     let path = url.strip_prefix("https://session-browser.invalid/")?;
     let mut parts = path.split('/');
     let section = parts.next()?;
@@ -600,7 +777,7 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
         return None;
     }
 
-    match (section, action) {
+        match (section, action) {
         ("history", "remove") => {
             let decoded = decode_hex(value)?;
             Some(LibraryAction::RemoveHistory(decoded))
@@ -617,10 +794,7 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
             Some(LibraryAction::ClearHistory(scope))
         }
         ("bookmarks", "remove") => {
-            if !value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            {
+            if !is_bookmark_id(value) {
                 return None;
             }
             Some(LibraryAction::RemoveBookmark(value.to_owned()))
@@ -712,6 +886,84 @@ fn apply_library_action(
             }
             Ok(resources::history_page_url(
                 context.library().history.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::AddBookmark { url, title, folder } => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile bookmarks",
+                ).into());
+            }
+            let title = if title.trim().is_empty() {
+                url.clone()
+            } else {
+                title
+            };
+            context.add_bookmark(session_browser_core::data::Bookmark {
+                id: next_bookmark_id(),
+                title,
+                url,
+                folder,
+            })?;
+            Ok(resources::bookmarks_page_url(
+                context.library().bookmarks.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::UpdateBookmark { id, title, folder } => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile bookmarks",
+                ).into());
+            }
+            let existing = context.library().bookmarks.as_slice()
+                .iter()
+                .find(|bookmark| bookmark.id == id)
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "bookmark was not found",
+                ))?;
+            context.update_bookmark(session_browser_core::data::Bookmark {
+                id,
+                title,
+                url: existing.url,
+                folder,
+            })?;
+            Ok(resources::bookmarks_page_url(
+                context.library().bookmarks.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::MoveBookmark { id, direction } => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile bookmarks",
+                ).into());
+            }
+            let mut ids = context.library().bookmarks.as_slice()
+                .iter()
+                .map(|bookmark| bookmark.id.clone())
+                .collect::<Vec<_>>();
+            let index = ids.iter().position(|bookmark_id| bookmark_id == &id)
+                .ok_or_else(|| std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "bookmark was not found",
+                ))?;
+            let neighbor = match direction {
+                BookmarkMoveDirection::Up => index.checked_sub(1),
+                BookmarkMoveDirection::Down => (index + 1 < ids.len()).then_some(index + 1),
+            };
+            if let Some(neighbor) = neighbor {
+                ids.swap(index, neighbor);
+                context.reorder_bookmarks(&ids)?;
+            }
+            Ok(resources::bookmarks_page_url(
+                context.library().bookmarks.as_slice(),
                 true,
             ))
         }

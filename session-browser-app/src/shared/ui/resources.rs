@@ -228,17 +228,30 @@ fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
 }
 
 fn bookmarks_page_html(bookmarks: &[Bookmark], can_edit: bool) -> String {
+    let create_form = if can_edit {
+        r#"<form class="create-form" action="https://session-browser.invalid/bookmarks/add" method="get">
+<h2>Добавить закладку</h2>
+<label>Адрес<input name="url" type="url" maxlength="2048" placeholder="https://example.com/" required></label>
+<label>Название<input name="title" maxlength="300" placeholder="Название страницы"></label>
+<label>Папка<input name="folder" maxlength="120" placeholder="Например, Работа"></label>
+<button type="submit">Сохранить закладку</button>
+</form>"#
+    } else {
+        ""
+    };
+
     let rows = if bookmarks.is_empty() {
-        "<p class=\"empty\">Закладок пока нет. Нажмите Ctrl+D на странице, чтобы сохранить её.</p>".to_owned()
+        "<p class=\\"empty\\">Закладок пока нет. Добавьте страницу выше или нажмите Ctrl+D на сайте.</p>".to_owned()
     } else {
         bookmarks
             .iter()
             .take(500)
-            .map(|bookmark| render_bookmark(bookmark, can_edit))
+            .enumerate()
+            .map(|(index, bookmark)| render_bookmark(bookmark, can_edit, index, bookmarks.len()))
             .collect::<String>()
     };
 
-    library_page_html("Закладки", &rows)
+    library_page_html("Закладки", &format!("{create_form}{rows}"))
 }
 
 fn library_page_html(title: &str, rows: &str) -> String {
@@ -263,7 +276,15 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .actions a, .remove {{ color: #aebcff; font-size: 12px; text-decoration: none; }}
 .actions a:hover, .remove:hover {{ text-decoration: underline; }}
 .empty {{ padding: 24px; color: #b8bdcb; background: #1b1f2a; border-radius: 12px; }}
-a {{ color: inherit; text-decoration: none; }}
+.create-form, .edit-form {{ display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 16px; margin: 12px 0; border: 1px solid #343949; border-radius: 12px; background: #1b1f2a; }}
+.create-form h2 {{ flex-basis: 100%; margin: 0 0 4px; font-size: 16px; }}
+.create-form label, .edit-form label {{ display: flex; flex: 1 1 180px; flex-direction: column; gap: 5px; color: #a7adbf; font-size: 11px; }}
+.create-form input, .edit-form input {{ box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #454d61; border-radius: 8px; background: #11131a; color: #eef0f7; font: inherit; font-size: 13px; }}
+.create-form button, .edit-form button {{ padding: 9px 13px; border: 1px solid #6678aa; border-radius: 8px; background: #303b5d; color: #fff; cursor: pointer; }}
+.bookmark-controls {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }}
+.bookmark-controls a {{ color: #aebcff; font-size: 12px; }}
+.edit-form {{ margin: 4px 0 0; padding: 10px; }}
+a {{ color: inherit; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -291,18 +312,42 @@ fn render_history_entry(entry: &HistoryEntry) -> String {
     )
 }
 
-fn render_bookmark(bookmark: &Bookmark, can_edit: bool) -> String {
+fn render_bookmark(
+    bookmark: &Bookmark,
+    can_edit: bool,
+    position: usize,
+    total: usize,
+) -> String {
     let folder = bookmark.folder.as_deref().unwrap_or("Без папки");
-    let remove = if can_edit {
+    let id = escape_html(&bookmark.id);
+    let controls = if can_edit {
+        let move_up = if position > 0 {
+            format!("<a href=\\"https://session-browser.invalid/bookmarks/move/{id}/up\\">↑ Выше</a>")
+        } else {
+            String::new()
+        };
+        let move_down = if position + 1 < total {
+            format!("<a href=\\"https://session-browser.invalid/bookmarks/move/{id}/down\\">↓ Ниже</a>")
+        } else {
+            String::new()
+        };
         format!(
-            "<a class=\"remove\" href=\"https://session-browser.invalid/bookmarks/remove/{}\">Удалить</a>",
-            escape_html(&bookmark.id)
+            "<div class=\\"bookmark-controls\\">{move_up}{move_down}<a class=\\"remove\\" href=\\"https://session-browser.invalid/bookmarks/remove/{id}\\">Удалить</a></div>
+<form class=\\"edit-form\\" action=\\"https://session-browser.invalid/bookmarks/update\\" method=\\"get\\">
+<input type=\\"hidden\\" name=\\"id\\" value=\\"{id}\\">
+<label>Название<input name=\\"title\\" maxlength=\\"300\\" value=\\"{}\\"></label>
+<label>Папка<input name=\\"folder\\" maxlength=\\"120\\" value=\\"{}\\"></label>
+<button type=\\"submit\\">Сохранить</button>
+</form>",
+            escape_html(&bookmark.title),
+            escape_html(bookmark.folder.as_deref().unwrap_or("")),
         )
     } else {
         String::new()
     };
+
     format!(
-        "<article class=\"row\"><a class=\"entry\" href=\"{}\"><strong>{}</strong><small>{}</small><span class=\"meta\">{}</span></a>{remove}</article>",
+        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>{controls}</article>",
         escape_html(&bookmark.url),
         escape_html(&bookmark.title),
         escape_html(&bookmark.url),
@@ -499,6 +544,38 @@ mod tests {
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
 
     #[test]
+    fn bookmark_manager_renders_create_edit_folder_and_order_controls() {
+        let bookmarks = vec![
+            Bookmark {
+                id: "bookmark_one".into(),
+                title: "<unsafe title>".into(),
+                url: "https://example.com/?a=1&b=2".into(),
+                folder: Some("Work & home".into()),
+            },
+            Bookmark {
+                id: "bookmark_two".into(),
+                title: "Second".into(),
+                url: "https://example.org/".into(),
+                folder: None,
+            },
+        ];
+        let html = bookmarks_page_html(&bookmarks, true);
+        assert!(html.contains("bookmarks/add"));
+        assert!(html.contains("bookmarks/update"));
+        assert!(html.contains("bookmarks/move/bookmark_one/down"));
+        assert!(html.contains("bookmarks/move/bookmark_two/up"));
+        assert!(!html.contains("bookmarks/move/bookmark_one/up"));
+        assert!(html.contains("&lt;unsafe title&gt;"));
+        assert!(html.contains("Work &amp; home"));
+
+        let read_only = bookmarks_page_html(&bookmarks, false);
+        assert!(!read_only.contains("bookmarks/add"));
+        assert!(!read_only.contains("bookmarks/update"));
+        assert!(!read_only.contains("bookmarks/move/"));
+        assert!(!read_only.contains("bookmarks/remove/"));
+    }
+
+    #[test]
     fn settings_page_renders_current_preferences_and_browser_owned_actions() {
         let settings = BrowserSettings {
             theme: Theme::Light,
@@ -604,7 +681,7 @@ mod tests {
             url: "https://example.com/".into(),
             folder: None,
         };
-        let row = render_bookmark(&bookmark, true);
+        let row = render_bookmark(&bookmark, true, 0, 1);
         assert!(row.contains("<a class=\"remove\" href=\"https://session-browser.invalid/bookmarks/remove/bookmark_one\">"));
     }
 
