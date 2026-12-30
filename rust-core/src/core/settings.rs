@@ -336,6 +336,38 @@ mod tests {
     }
 
     #[test]
+    fn permission_defaults_round_trip_and_ask_removes_an_override() {
+        let mut settings = BrowserSettings::default();
+        assert_eq!(
+            settings.permission_default(PermissionName::Notifications),
+            PermissionDefault::Ask
+        );
+        settings.set_permission_default(
+            PermissionName::Notifications,
+            PermissionDefault::Allow,
+        );
+        assert_eq!(
+            settings.permission_default(PermissionName::Notifications),
+            PermissionDefault::Allow
+        );
+        settings.normalize();
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: BrowserSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            restored.permission_default(PermissionName::Notifications),
+            PermissionDefault::Allow
+        );
+        settings.set_permission_default(
+            PermissionName::Notifications,
+            PermissionDefault::Ask,
+        );
+        assert_eq!(
+            settings.permission_default(PermissionName::Notifications),
+            PermissionDefault::Ask
+        );
+    }
+
+    #[test]
     fn normalization_removes_duplicates_and_control_characters() {
         let mut settings = BrowserSettings {
             hidden_widgets: vec![

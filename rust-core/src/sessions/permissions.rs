@@ -313,6 +313,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn permission_default_slugs_are_stable_and_reject_unknown_values() {
+        for value in [
+            PermissionDefault::Ask,
+            PermissionDefault::Allow,
+            PermissionDefault::Deny,
+        ] {
+            assert_eq!(PermissionDefault::from_slug(value.slug()), Some(value));
+        }
+        assert_eq!(PermissionDefault::from_slug("grant"), None);
+    }
+
+    #[test]
     fn permission_names_have_stable_route_slugs() {
         for permission in [
             PermissionName::MediaAudio,

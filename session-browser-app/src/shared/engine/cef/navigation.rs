@@ -1026,6 +1026,22 @@ mod download_action_tests {
             parse_group_action("https://session-browser.invalid/groups/color/group_main/8999f7"),
             Some(GroupAction::SetColor { id: "group_main".into(), color: Some("#8999f7".into()) })
         );
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/permission/group_main/notifications/allow"),
+            Some(GroupAction::SetPermissionDefault {
+                id: "group_main".into(),
+                permission: PermissionName::Notifications,
+                value: PermissionDefault::Allow,
+            })
+        );
+        assert_eq!(
+            parse_group_action("https://session-browser.invalid/groups/permission/group_main/media-audio/ask"),
+            Some(GroupAction::SetPermissionDefault {
+                id: "group_main".into(),
+                permission: PermissionName::MediaAudio,
+                value: PermissionDefault::Ask,
+            })
+        );
         assert_eq!(parse_group_action("https://session-browser.invalid/groups/open/group_main"),
             Some(GroupAction::Open("group_main".into())));
         for invalid in [
@@ -1034,6 +1050,9 @@ mod download_action_tests {
             "https://session-browser.invalid/groups/create?name=Work&kind=normal&domain=example.com",
             "https://session-browser.invalid/groups/rename?id=../state&name=Work",
             "https://session-browser.invalid/groups/color/group_main/red",
+            "https://session-browser.invalid/groups/permission/group_main/notifications/grant",
+            "https://session-browser.invalid/groups/permission/group_main/unknown/allow",
+            "https://session-browser.invalid/groups/permission/../state/notifications/deny",
             "https://evil.invalid/groups/open/group_main",
         ] {
             assert!(parse_group_action(invalid).is_none());
@@ -1055,11 +1074,27 @@ mod download_action_tests {
             Some(SettingsAction::AccentColor("#5dbb9b".to_owned()))
         );
         assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/permission-default/notifications-allow"),
+            Some(SettingsAction::PermissionDefault(
+                PermissionName::Notifications,
+                PermissionDefault::Allow,
+            ))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/permission-default/media-audio-deny"),
+            Some(SettingsAction::PermissionDefault(
+                PermissionName::MediaAudio,
+                PermissionDefault::Deny,
+            ))
+        );
+        assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/search-provider/duckduckgo"),
             Some(SettingsAction::SearchProvider(SearchProvider::DuckDuckGo))
         );
         assert_eq!(
-            parse_settings_action("https://session-browser.invalid/settings/set/search-provider/evil"),
+            parse_settings_action("https://session-browser.invalid/settings/set/permission-default/notifications-grant",
+            "https://session-browser.invalid/settings/set/permission-default/unknown-allow",
+            "https://session-browser.invalid/settings/set/search-provider/evil"),
             None
         );
         assert_eq!(
@@ -1328,10 +1363,24 @@ fn apply_site_permission_action(
         }
     };
     let permissions = context.site_permissions(tab_id, &origin);
+    let can_edit = !context.is_anonymous_tab(tab_id);
+    let inherited_defaults = crate::shared::sessions::context::SITE_PERMISSION_NAMES
+        .iter()
+        .copied()
+        .map(|permission| {
+            let value = if can_edit {
+                context.permission_default(tab_id, permission)
+            } else {
+                PermissionDefault::Ask
+            };
+            (permission, value)
+        })
+        .collect::<Vec<_>>();
     Ok(resources::site_permissions_page_url(
         &origin,
         &permissions,
-        !context.is_anonymous_tab(tab_id),
+        &inherited_defaults,
+        can_edit,
     ))
 }
 

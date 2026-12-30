@@ -239,9 +239,10 @@ pub fn settings_page_url(settings: &BrowserSettings) -> String {
 pub fn site_permissions_page_url(
     origin: &str,
     permissions: &[(PermissionName, Option<PermissionDecision>)],
+    inherited_defaults: &[(PermissionName, PermissionDefault)],
     can_edit: bool,
 ) -> String {
-    let html = site_permissions_page_html(origin, permissions, can_edit);
+    let html = site_permissions_page_html(origin, permissions, inherited_defaults, can_edit);
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
@@ -250,6 +251,7 @@ pub fn site_permissions_page_url(
 fn site_permissions_page_html(
     origin: &str,
     permissions: &[(PermissionName, Option<PermissionDecision>)],
+    inherited_defaults: &[(PermissionName, PermissionDefault)],
     can_edit: bool,
 ) -> String {
     let origin_hex = origin
@@ -264,10 +266,19 @@ fn site_permissions_page_html(
                 .iter()
                 .find(|(name, _)| name == permission)
                 .and_then(|(_, decision)| *decision);
+            let inherited = inherited_defaults
+                .iter()
+                .find(|(name, _)| name == permission)
+                .map(|(_, value)| *value)
+                .unwrap_or(PermissionDefault::Ask);
             let status = match decision {
-                Some(PermissionDecision::Allow) => "Разрешено",
-                Some(PermissionDecision::Deny) => "Запрещено",
-                None => "По умолчанию запрещено",
+                Some(PermissionDecision::Allow) => "Разрешено (правило сайта)",
+                Some(PermissionDecision::Deny) => "Запрещено (правило сайта)",
+                None => match inherited {
+                    PermissionDefault::Allow => "Разрешено по правилу группы/браузера",
+                    PermissionDefault::Deny => "Запрещено по правилу группы/браузера",
+                    PermissionDefault::Ask => "Ask: запросы пока запрещены",
+                },
             };
             let actions = if can_edit {
                 format!(
@@ -290,7 +301,7 @@ fn site_permissions_page_html(
         })
         .collect::<String>();
     let note = if can_edit {
-        "Решения применяются к профилю или группе вкладки и сохраняются между запусками."
+        "Правило сайта имеет приоритет. Если его нет, действует правило группы, затем общая настройка браузера. Ask пока безопасно запрещает запрос до подключения интерактивного системного диалога."
     } else {
         "В анонимной вкладке правила обычного профиля не показываются и не изменяются; запросы разрешений запрещены."
     };
@@ -1210,15 +1221,31 @@ mod tests {
             (PermissionName::MediaAudio, Some(PermissionDecision::Allow)),
             (PermissionName::Notifications, Some(PermissionDecision::Deny)),
         ];
-        let regular = site_permissions_page_html("https://example.com", &permissions, true);
+        let inherited = vec![
+            (PermissionName::MediaAudio, PermissionDefault::Allow),
+            (PermissionName::Notifications, PermissionDefault::Ask),
+        ];
+        let regular = site_permissions_page_html(
+            "https://example.com",
+            &permissions,
+            &inherited,
+            true,
+        );
         assert!(regular.contains("Микрофон"));
         assert!(regular.contains("Разрешено"));
         assert!(regular.contains("Уведомления"));
-        assert!(regular.contains("Запрещено"));
+        assert!(regular.contains("правило сайта"));
+        assert!(regular.contains("Ask: запросы пока запрещены"));
+        assert!(regular.contains("правило группы/браузера"));
         assert!(regular.contains("/permissions/set/media-audio/allow/"));
         assert!(regular.contains("/permissions/reset/notifications/"));
 
-        let private = site_permissions_page_html("https://example.com", &permissions, false);
+        let private = site_permissions_page_html(
+            "https://example.com",
+            &permissions,
+            &inherited,
+            false,
+        );
         assert!(private.contains("Анонимной вкладке"));
         assert!(!private.contains("/permissions/set/"));
         assert!(!private.contains("/permissions/reset/"));
