@@ -108,7 +108,11 @@ fn password_vault_page_html(
                 entries.iter().map(|entry| {
                     let id = escape_html(&entry.id);
                     format!(
-                        r#"<article class="entry"><div><strong>{}</strong><small>{}</small><span>{}</span></div><div class="entry-actions"><form method="post" action="https://session-browser.invalid/vault/copy"><input type="hidden" name="id" value="{}"><button type="submit">Скопировать пароль</button></form><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></div></article>"#,
+                        r#"<article class="entry" data-search="{} {} {}"><div><strong>{}</strong><small>{}</small><span>{}</span></div><div class="entry-actions"><form method="post" action="https://session-browser.invalid/vault/copy"><input type="hidden" name="id" value="{}"><button type="submit">Скопировать пароль</button></form><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></div></article>"#,
+                        escape_html(&entry.title),
+                        escape_html(&entry.origin),
+                        escape_html(&entry.username),
+                        escape_html(&format!("{} {} {}", entry.title, entry.origin, entry.username)),
                         escape_html(&entry.title),
                         escape_html(&entry.origin),
                         escape_html(&entry.username),
@@ -119,7 +123,7 @@ fn password_vault_page_html(
             };
             format!(r#"
 <section class="card status"><div><h2>Хранилище разблокировано</h2><p>{} записей · автоблокировка через {} минут бездействия</p></div><form method="post" action="https://session-browser.invalid/vault/lock"><input type="hidden" name="confirm" value="lock"><button type="submit">Заблокировать</button></form></section>
-<section class="card"><h2>Сохранённые пароли</h2>{rows}</section>
+<section class="card"><h2>Сохранённые пароли</h2><label>Поиск по сайту или логину<input id="vault-filter" type="search" placeholder="example.com или alice" autocomplete="off"></label>{rows}</section>
 <section class="card">
   <h2>Добавить или обновить учётные данные</h2>
   <p>Запись с тем же сайтом и логином обновится. Пароль не появится в списке.</p>
@@ -128,7 +132,8 @@ fn password_vault_page_html(
     <label>Сайт<input type="text" name="origin" placeholder="https://example.com" maxlength="2048" required></label>
     <label>Название<input type="text" name="title" maxlength="120" placeholder="Рабочая учётная запись"></label>
     <label>Логин<input type="text" name="username" maxlength="254" autocomplete="off" required></label>
-    <label>Пароль<input type="password" name="password" maxlength="4096" autocomplete="new-password" required></label>
+    <label>Пароль<input id="vault-password" type="password" name="password" maxlength="4096" autocomplete="new-password" required></label>
+    <div class="vault-password-tools"><button id="vault-generate-password" type="button">Сгенерировать надёжный пароль</button><button id="vault-toggle-password" type="button" aria-pressed="false">Показать пароль</button></div>
     <button type="submit">Сохранить пароль</button>
   </form>
 </section>
@@ -170,13 +175,58 @@ button{{justify-self:start;border:1px solid #596b9b;border-radius:8px;padding:9p
 button:hover{{background:#405887}}button.danger{{border-color:#76515a;background:#462b33}}
 .entry{{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:13px 0;border-bottom:1px solid #343949}}
 .entry:last-child{{border-bottom:0}}.entry > div:not(.entry-actions){{display:grid;gap:4px;min-width:0}}.entry strong{{overflow-wrap:anywhere}}
-.entry small,.entry span{{color:#a7adbf;overflow-wrap:anywhere}}.entry-actions{{display:flex;gap:8px;align-items:center}}.entry-actions form{{display:block;flex:0 0 auto}}
+.entry small,.entry span{{color:#a7adbf;overflow-wrap:anywhere}}.entry-actions{{display:flex;gap:8px;align-items:center}}.vault-password-tools{{display:flex;gap:8px;flex-wrap:wrap}}.entry[hidden]{{display:none}}.entry-actions form{{display:block;flex:0 0 auto}}
 .status{{display:flex;justify-content:space-between;align-items:center;gap:18px}}.status p{{color:#a7adbf;margin:0}}
 .empty{{padding:16px;background:#131722;border-radius:8px;color:#a7adbf}}
 @media(max-width:600px){{body{{margin:24px auto}}.status,.entry{{align-items:stretch;flex-direction:column}}.entry-actions{{flex-direction:column;align-items:stretch}}.entry-actions form button{{width:100%}}}}
 </style></head>
 <body><h1>Хранилище паролей</h1><p class="subtitle">AES-256-GCM · мастер-пароль не хранится · блокировка через 10 минут · очистка скопированного пароля через 30 секунд</p>
 {notice}{content}
+<script>
+(() => {{
+  const input = document.getElementById("vault-password");
+  const generate = document.getElementById("vault-generate-password");
+  const toggle = document.getElementById("vault-toggle-password");
+  const filter = document.getElementById("vault-filter");
+
+  if (generate && input) {{
+    generate.addEventListener("click", () => {{
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-+=";
+      const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+      let output = "";
+      while (output.length < 24) {{
+        const bytes = new Uint8Array(32);
+        crypto.getRandomValues(bytes);
+        for (const byte of bytes) {{
+          if (byte < limit) output += alphabet[byte % alphabet.length];
+          if (output.length === 24) break;
+        }}
+      }}
+      input.value = output;
+      input.dispatchEvent(new Event("input", {{ bubbles: true }}));
+      input.focus();
+    }});
+  }}
+
+  if (toggle && input) {{
+    toggle.addEventListener("click", () => {{
+      const visible = input.type === "password";
+      input.type = visible ? "text" : "password";
+      toggle.textContent = visible ? "Скрыть пароль" : "Показать пароль";
+      toggle.setAttribute("aria-pressed", String(visible));
+    }});
+  }}
+
+  if (filter) {{
+    filter.addEventListener("input", () => {{
+      const query = filter.value.trim().toLocaleLowerCase();
+      document.querySelectorAll(".entry[data-search]").forEach(entry => {{
+        entry.hidden = !entry.dataset.search.toLocaleLowerCase().includes(query);
+      }});
+    }});
+  }}
+}})();
+</script>
 </body></html>"#)
 }
 
@@ -1565,6 +1615,10 @@ mod tests {
         assert!(html.contains("/vault/save"));
         assert!(html.contains("/vault/copy"));
         assert!(html.contains("Скопировать пароль"));
+        assert!(html.contains("vault-generate-password"));
+        assert!(html.contains("crypto.getRandomValues"));
+        assert!(html.contains("vault-toggle-password"));
+        assert!(html.contains("vault-filter"));
         assert!(html.contains("/vault/delete"));
         assert!(html.contains("Example &lt;Work&gt;"));
         assert!(html.contains("alice"));
