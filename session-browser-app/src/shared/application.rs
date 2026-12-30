@@ -15,6 +15,7 @@ use super::{
 enum TabButtonAction {
     NewTab,
     Activate(String),
+    Close(String),
 }
 
 wrap_button_delegate! {
@@ -38,6 +39,22 @@ wrap_button_delegate! {
                         }
                     }
                 }
+                TabButtonAction::Close(tab_id) => {
+                    let browser = self.tab_state.upgrade().and_then(|cell| {
+                        let slot = cell.lock().ok()?;
+                        let state = slot.as_ref()?;
+                        state
+                            .tabs
+                            .iter()
+                            .find(|tab| tab.tab_id == *tab_id)
+                            .and_then(|tab| tab.browser_view.browser())
+                    });
+                    if let Some(browser) = browser {
+                        if let Some(host) = browser.host() {
+                            host.try_close_browser();
+                        }
+                    }
+                }
             }
         }
     }
@@ -48,6 +65,7 @@ struct WindowTabEntry {
     title: String,
     browser_view: BrowserView,
     title_button: LabelButton,
+    close_button: LabelButton,
 }
 
 pub(super) struct WindowTabState {
@@ -158,11 +176,30 @@ impl WindowTabState {
         self.content.add_child_view(Some(&mut browser_child));
         browser_child.set_visible(if tab_id == self.active_tab_id { 1 } else { 0 });
 
+        let mut close_delegate = SessionTabButtonDelegate::new(
+            self.tab_state.clone(),
+            TabButtonAction::Close(tab_id.clone()),
+        );
+        let close_text = CefString::from("×");
+        let Some(close_button) =
+            label_button_create(Some(&mut close_delegate), Some(&close_text))
+        else {
+            return false;
+        };
+        let close_size = Size {
+            width: 28,
+            height: 32,
+        };
+        close_button.set_minimum_size(Some(&close_size));
+        let mut close_view = View::from(&close_button);
+        self.strip.add_child_view(Some(&mut close_view));
+
         self.tabs.push(WindowTabEntry {
             tab_id,
             title: title.to_owned(),
             browser_view,
             title_button: button,
+            close_button,
         });
         self.window.layout();
         true
@@ -263,8 +300,10 @@ impl WindowTabState {
         };
         let removed = self.tabs.remove(index);
         let mut button = View::from(&removed.title_button);
+        let mut close_button = View::from(&removed.close_button);
         let mut browser = View::from(&removed.browser_view);
         self.strip.remove_child_view(Some(&mut button));
+        self.strip.remove_child_view(Some(&mut close_button));
         self.content.remove_child_view(Some(&mut browser));
 
         if let Ok(mut context) = self.session_context.lock() {
@@ -314,7 +353,8 @@ pub(super) fn open_new_tab_in_window(
         let Some(context) = context.as_mut() else {
             return false;
         };
-        let tab_id = match context.create_sibling_tab(&source_tab_id, false) {
+        let anonymous = context.is_anonymous_tab(&source_tab_id);
+        let tab_id = match context.create_sibling_tab(&source_tab_id, anonymous) {
             Ok(id) => id,
             Err(error) => {
                 eprintln!("Cannot create workspace tab: {error}");
@@ -337,7 +377,7 @@ pub(super) fn open_new_tab_in_window(
         };
         let start_page_url = resources::start_page_url_with_provider(
             context.library(),
-            true,
+            !anonymous,
             context.settings().search_provider,
         );
         (tab_id, policy, request_context, start_page_url)
@@ -622,18 +662,25 @@ wrap_window_delegate! {
         }
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            if let Some(window_tabs) = &self.window_tabs {
+            let had_tab_state = if let Some(window_tabs) = &self.window_tabs {
                 if let Ok(mut slot) = window_tabs.lock() {
+                    let had_state = slot.is_some();
                     *slot = None;
+                    had_state
+                } else {
+                    false
                 }
-            }
+            } else {
+                false
+            };
             let mut browser_view = self.browser_view.borrow_mut();
             *browser_view = None;
             drop(browser_view);
 
-            if let (Some(session_context), Some(tab_id)) =
-                (&self.close_tab_context, self.close_tab_id.as_deref())
-            {
+            if !had_tab_state {
+                if let (Some(session_context), Some(tab_id)) =
+                    (&self.close_tab_context, self.close_tab_id.as_deref())
+                {
                 if let Ok(mut context_guard) = session_context.lock() {
                     if let Some(context) = context_guard.as_mut() {
                         if let Err(error) = context.close_tab(tab_id) {
@@ -641,6 +688,7 @@ wrap_window_delegate! {
                         }
                     }
                 }
+            }
             }
         }
 
