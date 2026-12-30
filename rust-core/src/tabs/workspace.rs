@@ -682,9 +682,9 @@ mod tests {
             order,
             [
                 ("tab_four", true),
+                ("tab_three", false),
                 ("tab_one", false),
-                ("tab_two", false),
-                ("tab_three", false)
+                ("tab_two", false)
             ]
         );
         assert_eq!(workspace.active_tab_id(), Some("tab_three"));
