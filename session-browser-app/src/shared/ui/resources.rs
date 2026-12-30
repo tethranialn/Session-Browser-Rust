@@ -95,7 +95,7 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
         ("clock", "Часы на стартовой странице", settings.show_clock),
         ("clock-seconds", "Показывать секунды", settings.show_clock_seconds),
         ("battery", "Индикатор батареи", settings.show_battery),
-        ("keep-signed-in", "Сохранять вход на сайты", settings.keep_signed_in),
+        ("keep-signed-in", "Сохранять временные cookies после перезапуска", settings.keep_signed_in),
         ("open-start-page", "Открывать стартовую страницу при запуске", settings.open_start_page_on_startup),
         ("check-updates", "Проверять обновления при запуске", settings.check_updates_on_start),
         ("auto-suspend", "Автоматически приостанавливать неактивные вкладки", settings.auto_suspend_enabled),
@@ -175,7 +175,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 </section>
 <section><h2>Производительность и запуск</h2>
 <div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
-<p class="note">Значение интервала сохраняется; автоматическое управление жизненным циклом CEF-вкладок будет подключено отдельным этапом. Сохранение входа управляет постоянством профилей Chromium. Настройки не изменяют анонимные профили.</p>
+<p class="note">Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок и применение внешнего оформления будут подключены отдельным этапом. Анонимные профили всегда остаются непостоянными.</p>
 </section>
 </body>
 </html>"#,

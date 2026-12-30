@@ -601,9 +601,11 @@ impl SessionContext {
                 String::new()
             };
 
+            let persist_session_cookies =
+                profile.persistent && self.persisted_state.settings.keep_signed_in;
             let settings = RequestContextSettings {
                 cache_path: CefString::from(cache_path.as_str()),
-                persist_session_cookies: i32::from(profile.persistent as u8),
+                persist_session_cookies: i32::from(persist_session_cookies as u8),
                 ..Default::default()
             };
             let context = request_context_create_context(Some(&settings), None)

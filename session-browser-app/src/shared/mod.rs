@@ -1,6 +1,23 @@
 //! Application composition root for the native Rust browser.
 use cef::*;
 
+#[cfg(target_os = "windows")]
+use crate::shared::storage::{application_data_dir, ApplicationStateStore};
+
+#[cfg(target_os = "windows")]
+fn should_check_updates_on_start() -> bool {
+    let result = (|| {
+        let path = application_data_dir()?.join("state.json");
+        let mut store = ApplicationStateStore::new(path);
+        let state = store.load_or_create_default()?;
+        Ok::<bool, Box<dyn std::error::Error>>(state.settings.check_updates_on_start)
+    })();
+
+    // A missing state file gets the documented default. If state is corrupt or
+    // inaccessible, do not block startup on a network request.
+    result.unwrap_or(false)
+}
+
 pub mod application;
 pub mod engine;
 pub mod features;
@@ -41,7 +58,9 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
 
     if is_browser_process {
         #[cfg(target_os = "windows")]
-        features::updates::check_for_updates();
+        if should_check_updates_on_start() {
+            features::updates::check_for_updates();
+        }
         assert_eq!(ret, -1, "cannot execute browser process");
     } else {
         let process_type = CefString::from(&cmd_line.switch_value(Some(&switch)));
