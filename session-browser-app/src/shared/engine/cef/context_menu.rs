@@ -37,6 +37,7 @@ const MENU_CLEAR_SITE_DATA: i32 = 8_113;
 const MENU_SITE_PERMISSIONS: i32 = 8_114;
 const MENU_TOGGLE_MUTE: i32 = 8_115;
 const MENU_TOGGLE_PIN: i32 = 8_116;
+const MENU_DUPLICATE_TAB: i32 = 8_117;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -212,6 +213,7 @@ wrap_context_menu_handler! {
             } else {
                 "Закрепить вкладку"
             });
+            let duplicate_label = CefString::from("Дублировать вкладку");
 
             model.add_item(MENU_BACK, Some(&back_label));
             model.add_item(MENU_FORWARD, Some(&forward_label));
@@ -275,6 +277,7 @@ wrap_context_menu_handler! {
             if allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
                 let copy_page_label = CefString::from("Копировать адрес страницы");
                 model.add_separator();
+                model.add_item(MENU_DUPLICATE_TAB, Some(&duplicate_label));
                 model.add_item(MENU_COPY_PAGE_ADDRESS, Some(&copy_page_label));
             }
 
@@ -449,6 +452,35 @@ wrap_context_menu_handler! {
                     }
                     1
                 }
+                MENU_DUPLICATE_TAB => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.page_url()).to_string();
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    let anonymous = self
+                        .session_context
+                        .lock()
+                        .ok()
+                        .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
+                        .unwrap_or(true);
+                    if let Some(host) = browser.host() {
+                        open_new_browser_window_at_url(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            &self.tab_id,
+                            host.runtime_style(),
+                            anonymous,
+                            Some(url),
+                        );
+                    }
+                    1
+                }
                 MENU_COPY_PAGE_ADDRESS => {
                     let Some(params) = params else {
                         return 1;
@@ -617,6 +649,7 @@ mod tests {
             MENU_SITE_PERMISSIONS,
             MENU_TOGGLE_MUTE,
             MENU_TOGGLE_PIN,
+            MENU_DUPLICATE_TAB,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
@@ -639,6 +672,7 @@ mod tests {
         assert_eq!(MENU_SITE_PERMISSIONS, 8_114);
         assert_eq!(MENU_TOGGLE_MUTE, 8_115);
         assert_eq!(MENU_TOGGLE_PIN, 8_116);
+        assert_eq!(MENU_DUPLICATE_TAB, 8_117);
     }
 
     #[test]
