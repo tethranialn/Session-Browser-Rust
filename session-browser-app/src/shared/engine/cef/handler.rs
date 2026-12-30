@@ -464,6 +464,7 @@ impl SessionHandler {
     pub fn is_closing(&self) -> bool {
         self.is_closing
     }
+}
 
 #[cfg(test)]
 mod zoom_tests {
