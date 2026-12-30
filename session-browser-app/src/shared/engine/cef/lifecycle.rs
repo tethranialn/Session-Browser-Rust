@@ -26,12 +26,17 @@ wrap_life_span_handler! {
                 let mut inner = self.inner.lock().expect("Failed to lock inner");
                 inner.on_before_close(browser);
             }
-            if let Some(cell) = self.tab_state.upgrade() {
-                if let Ok(mut slot) = cell.lock() {
-                    if let Some(state) = slot.as_mut() {
-                        state.on_browser_closed(&self.tab_id);
-                    }
-                }
+            let close_window = self.tab_state.upgrade().and_then(|cell| {
+                let Ok(mut slot) = cell.lock() else {
+                    return None;
+                };
+                slot.as_mut()
+                    .and_then(|state| state.on_browser_closed(&self.tab_id))
+            });
+            // Closing a top-level Views window can synchronously re-enter CEF.
+            // Release the tab-state mutex before asking the window to close.
+            if let Some(window) = close_window {
+                window.close();
             }
         }
     }

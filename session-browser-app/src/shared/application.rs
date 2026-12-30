@@ -156,7 +156,7 @@ impl WindowTabState {
 
         let mut browser_child = View::from(&browser_view);
         self.content.add_child_view(Some(&mut browser_child));
-        browser_child.set_visible(i32::from(tab_id == self.active_tab_id));
+        browser_child.set_visible(if tab_id == self.active_tab_id { 1 } else { 0 });
 
         self.tabs.push(WindowTabEntry {
             tab_id,
@@ -175,7 +175,7 @@ impl WindowTabState {
         self.active_tab_id = self.tabs[index].tab_id.clone();
         for tab in &self.tabs {
             let mut view = View::from(&tab.browser_view);
-            view.set_visible(i32::from(tab.tab_id == self.active_tab_id));
+            view.set_visible(if tab.tab_id == self.active_tab_id { 1 } else { 0 });
         }
         let branded = branding::window_title(&self.tabs[index].title);
         let branded = CefString::from(branded.as_str());
@@ -235,10 +235,6 @@ impl WindowTabState {
             .collect()
     }
 
-    pub(super) fn close_active_tab(&self) -> bool {
-        self.active_browser().is_some()
-    }
-
     pub(super) fn on_title_changed(&mut self, tab_id: &str, title: &str) {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.tab_id == tab_id) else {
             return;
@@ -258,12 +254,12 @@ impl WindowTabState {
         self.strip.layout();
     }
 
-    pub(super) fn on_browser_closed(&mut self, tab_id: &str) {
+    pub(super) fn on_browser_closed(&mut self, tab_id: &str) -> Option<Window> {
         if self.closing_window {
-            return;
+            return None;
         }
         let Some(index) = self.tabs.iter().position(|tab| tab.tab_id == tab_id) else {
-            return;
+            return None;
         };
         let removed = self.tabs.remove(index);
         let mut button = View::from(&removed.title_button);
@@ -279,13 +275,15 @@ impl WindowTabState {
             }
         }
         if self.tabs.is_empty() {
-            self.window.close();
-        } else if self.active_tab_id == tab_id {
+            return Some(self.window.clone());
+        }
+        if self.active_tab_id == tab_id {
             let next = index.min(self.tabs.len() - 1);
             let next_id = self.tabs[next].tab_id.clone();
             self.activate_tab(&next_id);
         }
         self.window.layout();
+        None
     }
 }
 
