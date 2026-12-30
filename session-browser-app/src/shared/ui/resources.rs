@@ -1223,6 +1223,7 @@ mod tests {
         ];
         let inherited = vec![
             (PermissionName::MediaAudio, PermissionDefault::Allow),
+            (PermissionName::Geolocation, PermissionDefault::Allow),
             (PermissionName::Notifications, PermissionDefault::Ask),
         ];
         let regular = site_permissions_page_html(
@@ -1236,7 +1237,7 @@ mod tests {
         assert!(regular.contains("Уведомления"));
         assert!(regular.contains("правило сайта"));
         assert!(regular.contains("Ask: запросы пока запрещены"));
-        assert!(regular.contains("правило группы/браузера"));
+        assert!(regular.contains("правилу группы/браузера"));
         assert!(regular.contains("/permissions/set/media-audio/allow/"));
         assert!(regular.contains("/permissions/reset/notifications/"));
 
