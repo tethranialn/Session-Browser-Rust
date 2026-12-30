@@ -18,6 +18,6 @@ pub use downloads::{DownloadRecord, DownloadStatus, DownloadStore};
 pub use history::{HistoryEntry, HistoryStore};
 pub use password_vault::{
     ImportedCredential, PasswordVault, PasswordVaultEntrySummary, PasswordVaultEnvelope,
-    PasswordVaultError, PasswordVaultPassword, VaultImportReport,
+    PasswordVaultError, PasswordVaultPassword, VaultImportReport, MAX_PASSWORD_VAULT_BYTES,
 };
 pub use library::{BrowserLibrary, LibraryError, LibrarySuggestion};
