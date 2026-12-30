@@ -512,6 +512,53 @@ fn create_saved_browser_view(
     Some((browser_view, title))
 }
 
+/// Restore one persisted workspace group into its own native CEF Views window.
+///
+/// Unlike creating a new group tab, this reuses the saved tab identifiers and
+/// profile contexts, so cookies and other session storage stay with the group.
+fn open_saved_group_window(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    handler: &Arc<Mutex<SessionHandler>>,
+    runtime_style: RuntimeStyle,
+    group_id: &str,
+    initial_tab_id: String,
+    saved_url: Option<String>,
+    saved_title: String,
+) -> bool {
+    let window_tabs = Arc::new(Mutex::new(None));
+    let tab_state = Arc::downgrade(&window_tabs);
+    let Some((browser_view, _title)) = create_saved_browser_view(
+        session_context,
+        handler,
+        runtime_style,
+        &initial_tab_id,
+        saved_url,
+        saved_title,
+        &tab_state,
+    ) else {
+        return false;
+    };
+
+    let mut delegate = SessionWindowDelegate::new(
+        RefCell::new(Some(browser_view)),
+        runtime_style,
+        ShowState::NORMAL,
+        Some(session_context.clone()),
+        Some(initial_tab_id.clone()),
+        Some(window_tabs),
+        Some(session_context.clone()),
+        Some(handler.clone()),
+        Some(initial_tab_id),
+        true,
+        true,
+    );
+    let created = window_create_top_level(Some(&mut delegate)).is_some();
+    if !created {
+        eprintln!("CEF could not create a window for saved group {group_id}");
+    }
+    created
+}
+
 pub(super) fn open_new_tab_in_window(
     tab_state: &Weak<Mutex<Option<WindowTabState>>>,
 ) -> bool {
@@ -1084,6 +1131,7 @@ wrap_browser_process_handler! {
                 library,
                 anonymous_tab,
                 search_provider,
+                other_saved_groups,
             ) = {
                 let mut session_context = self
                     .session_context
@@ -1108,6 +1156,26 @@ wrap_browser_process_handler! {
                 let library = session_context.library().clone();
                 let anonymous_tab = session_context.is_anonymous_tab(&active_tab_id);
                 let search_provider = session_context.settings().search_provider;
+                let active_group_id = session_context
+                    .workspace()
+                    .groups()
+                    .iter()
+                    .find(|group| group.tabs.iter().any(|tab| tab.identity.id == active_tab_id))
+                    .map(|group| group.id.clone());
+                let other_saved_groups = session_context
+                    .workspace()
+                    .groups()
+                    .iter()
+                    .filter(|group| Some(group.id.as_str()) != active_group_id.as_deref())
+                    .filter_map(|group| {
+                        group.tabs.first().map(|tab| (
+                            group.id.clone(),
+                            tab.identity.id.clone(),
+                            tab.url.clone(),
+                            tab.title.clone(),
+                        ))
+                    })
+                    .collect::<Vec<_>>();
                 let request_context = session_context
                     .context_for_tab(&active_tab_id)
                     .expect("Failed to create the initial CEF request context")
@@ -1120,6 +1188,7 @@ wrap_browser_process_handler! {
                     library,
                     anonymous_tab,
                     search_provider,
+                    other_saved_groups,
                 )
             };
 
@@ -1197,12 +1266,29 @@ wrap_browser_process_handler! {
                     None,
                     Some(window_tabs),
                     Some(self.session_context.clone()),
-                    Some(handler),
+                    Some(handler.clone()),
                     Some(active_tab_id),
                     true,
                     true,
                 );
                 window_create_top_level(Some(&mut delegate));
+
+                // Restore every other saved workspace group in its own native
+                // window. Each group gets a fresh BrowserView strip but reuses
+                // its existing tab IDs, profile partitions, URLs and ordering.
+                for (group_id, tab_id, saved_url, saved_title) in other_saved_groups {
+                    if !open_saved_group_window(
+                        &self.session_context,
+                        &handler,
+                        runtime_style,
+                        &group_id,
+                        tab_id,
+                        saved_url,
+                        saved_title,
+                    ) {
+                        eprintln!("Could not restore saved workspace group {group_id}");
+                    }
+                }
             } else {
                 // Information used when creating the native window.
                 let window_info = WindowInfo {
