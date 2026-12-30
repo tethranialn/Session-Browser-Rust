@@ -241,7 +241,7 @@ fn bookmarks_page_html(bookmarks: &[Bookmark], can_edit: bool) -> String {
     };
 
     let rows = if bookmarks.is_empty() {
-        "<p class=\\"empty\\">Закладок пока нет. Добавьте страницу выше или нажмите Ctrl+D на сайте.</p>".to_owned()
+        "<p class=\"empty\">Закладок пока нет. Добавьте страницу выше или нажмите Ctrl+D на сайте.</p>".to_owned()
     } else {
         bookmarks
             .iter()
@@ -322,23 +322,27 @@ fn render_bookmark(
     let id = escape_html(&bookmark.id);
     let controls = if can_edit {
         let move_up = if position > 0 {
-            format!("<a href=\\"https://session-browser.invalid/bookmarks/move/{id}/up\\">↑ Выше</a>")
+            format!(
+                r#"<a href="https://session-browser.invalid/bookmarks/move/{id}/up">↑ Выше</a>"#
+            )
         } else {
             String::new()
         };
         let move_down = if position + 1 < total {
-            format!("<a href=\\"https://session-browser.invalid/bookmarks/move/{id}/down\\">↓ Ниже</a>")
+            format!(
+                r#"<a href="https://session-browser.invalid/bookmarks/move/{id}/down">↓ Ниже</a>"#
+            )
         } else {
             String::new()
         };
         format!(
-            "<div class=\\"bookmark-controls\\">{move_up}{move_down}<a class=\\"remove\\" href=\\"https://session-browser.invalid/bookmarks/remove/{id}\\">Удалить</a></div>
-<form class=\\"edit-form\\" action=\\"https://session-browser.invalid/bookmarks/update\\" method=\\"get\\">
-<input type=\\"hidden\\" name=\\"id\\" value=\\"{id}\\">
-<label>Название<input name=\\"title\\" maxlength=\\"300\\" value=\\"{}\\"></label>
-<label>Папка<input name=\\"folder\\" maxlength=\\"120\\" value=\\"{}\\"></label>
-<button type=\\"submit\\">Сохранить</button>
-</form>",
+            r#"<div class="bookmark-controls">{move_up}{move_down}<a class="remove" href="https://session-browser.invalid/bookmarks/remove/{id}">Удалить</a></div>
+<form class="edit-form" action="https://session-browser.invalid/bookmarks/update" method="get">
+<input type="hidden" name="id" value="{id}">
+<label>Название<input name="title" maxlength="300" value="{}"></label>
+<label>Папка<input name="folder" maxlength="120" value="{}"></label>
+<button type="submit">Сохранить</button>
+</form>"#,
             escape_html(&bookmark.title),
             escape_html(bookmark.folder.as_deref().unwrap_or("")),
         )
@@ -347,7 +351,7 @@ fn render_bookmark(
     };
 
     format!(
-        "<article class=\\"row\\"><a class=\\"entry\\" href=\\"{}\\"><strong>{}</strong><small>{}</small><span class=\\"meta\\">{}</span></a>{controls}</article>",
+        r#"<article class="row"><a class="entry" href="{}"><strong>{}</strong><small>{}</small><span class="meta">{}</span></a>{controls}</article>"#,
         escape_html(&bookmark.url),
         escape_html(&bookmark.title),
         escape_html(&bookmark.url),

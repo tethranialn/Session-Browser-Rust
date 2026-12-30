@@ -721,6 +721,7 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
         if url.is_empty() || url.len() > 2048 {
             return None;
         }
+        session_browser_core::core::security::parse_web_url(&url).ok()?;
         let title = values.get("title").cloned().unwrap_or_default();
         let folder = values.get("folder").cloned().filter(|value| !value.trim().is_empty());
         if title.chars().count() > 300 || folder.as_ref().is_some_and(|value| value.chars().count() > 120) {
