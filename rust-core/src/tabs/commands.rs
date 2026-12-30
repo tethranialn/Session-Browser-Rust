@@ -13,6 +13,11 @@ pub enum BrowserCommand {
     ActivateTab {
         tab_id: String,
     },
+    /// Apply a complete tab order for one group.
+    ReorderTabs {
+        group_id: String,
+        ordered_tab_ids: Vec<String>,
+    },
     NewGroup {
         name: String,
         domain: Option<String>,
@@ -73,6 +78,26 @@ pub fn resolve_shortcut(key: &str, modifiers: KeyModifiers) -> Option<ShortcutAc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_tabs_command_carries_a_complete_order() {
+        let command = BrowserCommand::ReorderTabs {
+            group_id: "group_main".to_owned(),
+            ordered_tab_ids: vec![
+                "tab_three".to_owned(),
+                "tab_one".to_owned(),
+                "tab_two".to_owned(),
+            ],
+        };
+
+        let value = serde_json::to_value(command).unwrap();
+        assert_eq!(value["command"], "reorder_tabs");
+        assert_eq!(value["group_id"], "group_main");
+        assert_eq!(
+            value["ordered_tab_ids"],
+            serde_json::json!(["tab_three", "tab_one", "tab_two"])
+        );
+    }
 
     #[test]
     fn browser_shortcuts_require_the_expected_modifiers() {
