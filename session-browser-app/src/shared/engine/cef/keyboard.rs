@@ -266,25 +266,17 @@ wrap_input_handler! {
                     );
                 }
                 BrowserShortcut::NewTab => {
-                    let mut handled = false;
-                    if let Some(cell) = self.tab_state.upgrade() {
-                        if let Ok(mut slot) = cell.lock() {
-                            if let Some(state) = slot.as_mut() {
-                                state.create_new_tab();
-                                handled = true;
-                            }
-                        }
-                    }
-                    if !handled {
-                        if let Some(host) = browser.host() {
-                            open_new_browser_window(
-                                self.session_context.clone(),
-                                self.inner.clone(),
-                                &self.tab_id,
-                                host.runtime_style(),
-                                false,
-                            );
-                        }
+                    // The workspace creates a regular sibling tab. Until the
+                    // native in-window tab strip is wired to CEF Views, each
+                    // tab is hosted in its own top-level window.
+                    if let Some(host) = browser.host() {
+                        open_new_browser_window(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            &self.tab_id,
+                            host.runtime_style(),
+                            false,
+                        );
                     }
                 }
                 BrowserShortcut::ReopenClosedTab => {
