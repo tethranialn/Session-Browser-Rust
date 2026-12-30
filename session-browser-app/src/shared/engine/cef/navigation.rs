@@ -287,6 +287,44 @@ wrap_request_handler! {
                 return 1;
             }
 
+            if let Some(entry_id) = parse_password_autofill_action(&url) {
+                let origin = frame.as_ref().and_then(|frame| {
+                    (frame.is_main() != 0 && user_gesture != 0)
+                        .then(|| CefString::from(&frame.url()).to_string())
+                        .and_then(|source| web_origin(&source))
+                });
+                if let Some(origin) = origin.as_deref() {
+                    let store = self.session_context.lock().ok().and_then(|guard| {
+                        guard.as_ref().and_then(|context| {
+                            (!context.is_anonymous_tab(&self.tab_id))
+                                .then(|| context.password_vault().clone())
+                        })
+                    });
+                    if let Some(store) = store {
+                        if store.status().unlocked {
+                            let username = store.entries().ok().and_then(|entries| {
+                                entries.into_iter()
+                                    .find(|entry| entry.id == entry_id && entry.origin == origin)
+                                    .map(|entry| entry.username)
+                            });
+                            if let Some(username) = username {
+                                if let (Ok(password), Some(frame)) =
+                                    (store.reveal_password(&entry_id), frame)
+                                {
+                                    fill_saved_login_in_frame(
+                                        frame,
+                                        &username,
+                                        password.expose(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                // One-time fill command is never navigated to or added to history.
+                return 1;
+            }
+
             if let Some((token, save)) = parse_password_candidate_action(&url) {
                 let origin = frame.as_ref().and_then(|frame| {
                     (frame.is_main() != 0 && user_gesture != 0)
@@ -1643,6 +1681,61 @@ enum PasswordVaultAction {
     Copy,
 }
 
+fn parse_password_autofill_action(url: &str) -> Option<String> {
+    let id = url.strip_prefix("https://session-browser.invalid/vault/autofill/")?;
+    let suffix = id.strip_prefix("vault_")?;
+    if suffix.len() != 24
+        || !suffix.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return None;
+    }
+    Some(id.to_owned())
+}
+
+fn fill_saved_login_in_frame(frame: &mut Frame, username: &str, password: &str) {
+    let username = serde_json::to_string(username).unwrap_or_else(|_| r#""""#.to_owned());
+    let password = serde_json::to_string(password).unwrap_or_else(|_| r#""""#.to_owned());
+    let mut script = zeroize::Zeroizing::new(format!(r#"
+(() => {{
+  const host = document.getElementById("__session_browser_autofill_host");
+  if (host) host.remove();
+  const visible = element => !!element && element.getClientRects().length > 0
+    && !element.disabled && !element.readOnly;
+  const passwordInput = Array.from(document.querySelectorAll('input[type="password"]'))
+    .find(visible);
+  if (!passwordInput) {{
+    const n = document.createElement("div");
+    n.textContent = "На странице не найдена доступная форма пароля.";
+    n.style.cssText = "position:fixed;z-index:2147483647;right:18px;top:18px;padding:12px 16px;background:#1c2332;color:#fff;border-radius:10px;font:14px Segoe UI,sans-serif";
+    document.documentElement.appendChild(n);
+    setTimeout(() => n.remove(), 3500);
+    return;
+  }}
+  const usernameInput = Array.from(document.querySelectorAll(
+    'input[autocomplete="username"],input[type="email"],input[name*="user" i],input[id*="user" i],input[name*="email" i],input[id*="email" i],input[name*="login" i],input[id*="login" i]'
+  )).find(element => visible(element) && element.type !== "password");
+  const setValue = (element, value) => {{
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(element, value);
+    element.dispatchEvent(new Event("input", {{ bubbles:true }}));
+    element.dispatchEvent(new Event("change", {{ bubbles:true }}));
+  }};
+  if (usernameInput) setValue(usernameInput, {username});
+  setValue(passwordInput, {password});
+  passwordInput.focus();
+  const notice = document.createElement("div");
+  notice.textContent = "Данные подставлены. Проверьте форму и отправьте её самостоятельно.";
+  notice.style.cssText = "position:fixed;z-index:2147483647;right:18px;top:18px;padding:12px 16px;background:#1c2332;color:#fff;border-radius:10px;font:14px Segoe UI,sans-serif;box-shadow:0 6px 28px #0008";
+  document.documentElement.appendChild(notice);
+  setTimeout(() => notice.remove(), 4500);
+}})();
+"#));
+    let script_cef = CefString::from(script.as_str());
+    let source = CefString::from("https://session-browser.invalid/password-autofill");
+    frame.execute_java_script(Some(&script_cef), Some(&source), 0);
+    script.zeroize();
+}
+
 fn parse_password_candidate_action(url: &str) -> Option<(String, bool)> {
     let path = url.strip_prefix("https://session-browser.invalid/vault/candidate/")?;
     let (token, action) = path.split_once('/')?;
@@ -2613,6 +2706,28 @@ mod password_vault_route_tests {
         assert!(parse_submitted_login_form("username=alice&password=one&password=two").is_none());
         assert!(parse_submitted_login_form("username=alice&password=").is_none());
         assert!(parse_submitted_login_form("login=alice&new_password=secret").is_none());
+    }
+
+    #[test]
+    fn password_autofill_route_requires_a_valid_vault_entry_id() {
+        assert_eq!(
+            parse_password_autofill_action(
+                "https://session-browser.invalid/vault/autofill/vault_0123456789abcdef01234567"
+            ),
+            Some("vault_0123456789abcdef01234567".to_owned())
+        );
+        assert_eq!(
+            parse_password_autofill_action(
+                "https://session-browser.invalid/vault/autofill/vault_0123456789abcdef01234567?password=secret"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_password_autofill_action(
+                "https://session-browser.invalid/vault/autofill/vault_bad"
+            ),
+            None
+        );
     }
 
     #[test]

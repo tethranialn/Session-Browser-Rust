@@ -47,6 +47,7 @@ enum BrowserShortcut {
     ShowAccounts,
     ShowGroups,
     ShowPasswordVault,
+    AutofillSavedPassword,
     FindInPage,
     ShowSitePermissions,
     OpenDownloadsDirectory,
@@ -105,6 +106,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         84 if primary && shift => Some(BrowserShortcut::ReopenClosedTab), // Ctrl+Shift+T
         84 if primary => Some(BrowserShortcut::NewTab), // Ctrl+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
+        70 if primary && shift => Some(BrowserShortcut::AutofillSavedPassword), // Ctrl+Shift+F
         70 if primary => Some(BrowserShortcut::FindInPage), // F
         76 if primary && shift => Some(BrowserShortcut::ShowPasswordVault), // Ctrl+Shift+L
         80 if primary && shift => Some(BrowserShortcut::ShowSitePermissions), // Ctrl+Shift+P
@@ -213,6 +215,132 @@ const FIND_BAR_SCRIPT: &str = r#"
 const FIND_BAR_CLOSE_SCRIPT: &str = r#"
 (() => document.getElementById("__session_browser_find_bar")?.remove())();
 "#;
+
+fn show_saved_password_chooser(
+    browser: &mut Browser,
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    internal_pages: &Mutex<HashSet<String>>,
+) {
+    let Some(mut frame) = browser.main_frame() else { return; };
+    let page_url = CefString::from(&frame.url()).to_string();
+    let Ok(parsed) = url::Url::parse(&page_url) else { return; };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        show_autofill_notice(&mut frame, "Автозаполнение доступно только на обычных HTTP(S)-сайтах.");
+        return;
+    }
+    let origin = parsed.origin().ascii_serialization();
+
+    let (anonymous, status, choices) = {
+        let Ok(guard) = session_context.lock() else {
+            show_autofill_notice(&mut frame, "Состояние браузера сейчас недоступно.");
+            return;
+        };
+        let Some(context) = guard.as_ref() else {
+            show_autofill_notice(&mut frame, "Состояние браузера сейчас недоступно.");
+            return;
+        };
+        if context.is_anonymous_tab(tab_id) {
+            (true, None, Vec::new())
+        } else {
+            let vault = context.password_vault();
+            let status = vault.status();
+            let choices = if status.unlocked {
+                vault.entries().unwrap_or_default()
+                    .into_iter()
+                    .filter(|entry| entry.origin == origin)
+                    .map(|entry| (entry.id, entry.title, entry.username))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (false, Some(status), choices)
+        }
+    };
+
+    if anonymous {
+        show_autofill_notice(&mut frame, "В анонимной вкладке сохранённые пароли недоступны.");
+        return;
+    }
+    let Some(status) = status else {
+        show_autofill_notice(&mut frame, "Хранилище паролей недоступно.");
+        return;
+    };
+    if !status.unlocked {
+        let page_url = resources::password_vault_page_url(Some(&status), &[], Some(
+            "Разблокируйте хранилище, затем повторите Ctrl+Shift+F."
+        ));
+        load_internal_page(browser, internal_pages, page_url);
+        return;
+    }
+    if choices.is_empty() {
+        show_autofill_notice(&mut frame, "Для этого сайта нет сохранённых учётных данных.");
+        return;
+    }
+
+    let encoded = serde_json::to_string(&choices).unwrap_or_else(|_| "[]".to_owned());
+    let mut script = zeroize::Zeroizing::new(format!(r#"
+(() => {{
+  const old = document.getElementById("__session_browser_autofill_host");
+  if (old) old.remove();
+  const entries = {encoded};
+  const host = document.createElement("div");
+  host.id = "__session_browser_autofill_host";
+  const shadow = host.attachShadow({{mode:"closed"}});
+  const style = document.createElement("style");
+  style.textContent = " :host {{ all:initial; position:fixed; z-index:2147483647; right:18px; top:18px; }} .card {{ box-sizing:border-box; width:min(390px,calc(100vw - 36px)); max-height:70vh; overflow:auto; padding:15px; border:1px solid #596782; border-radius:13px; background:#171d29; color:#f3f5fa; box-shadow:0 8px 36px #0009; font:14px Segoe UI,sans-serif; }} header {{ display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }} strong {{ font-size:15px; }} button {{ border:1px solid #515c72; border-radius:8px; padding:7px 10px; background:#293247; color:#fff; cursor:pointer; font:inherit; }} .choice {{ display:flex; flex-direction:column; gap:3px; width:100%; margin-top:7px; padding:10px 12px; text-align:left; color:#fff; text-decoration:none; }} .choice small {{ color:#c0c8d8; font-size:12px; }} .footer {{ color:#aab2c2; padding:8px 0; }}";
+  const card = document.createElement("section");
+  card.className = "card";
+  const header = document.createElement("header");
+  const heading = document.createElement("strong");
+  heading.textContent = "Выберите учётную запись";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Закрыть";
+  close.addEventListener("click", () => host.remove());
+  header.append(heading, close);
+  card.append(header);
+  for (const [id, title, username] of entries) {{
+    const link = document.createElement("a");
+    link.className = "choice";
+    link.href = "https://session-browser.invalid/vault/autofill/" + encodeURIComponent(id);
+    const name = document.createElement("strong");
+    name.textContent = title || "Сохранённая учётная запись";
+    const login = document.createElement("small");
+    login.textContent = username;
+    link.append(name, login);
+    card.append(link);
+  }}
+  const footer = document.createElement("p");
+  footer.className = "footer";
+  footer.textContent = "Данные будут подставлены в форму. Отправка формы не выполняется.";
+  card.append(footer);
+  shadow.append(style, card);
+  (document.body || document.documentElement).append(host);
+}})();
+"#));
+    let script_cef = CefString::from(script.as_str());
+    let source = CefString::from("https://session-browser.invalid/password-autofill-chooser");
+    frame.execute_java_script(Some(&script_cef), Some(&source), 0);
+    use zeroize::Zeroize;
+    script.zeroize();
+}
+
+fn show_autofill_notice(frame: &mut Frame, message: &str) {
+    let encoded = serde_json::to_string(message).unwrap_or_else(|_| "\"Готово\"".to_owned());
+    let mut script = zeroize::Zeroizing::new(format!(
+        "(()=>{{const old=document.getElementById('__session_browser_autofill_notice');if(old)old.remove();const n=document.createElement('div');n.id='__session_browser_autofill_notice';n.textContent={encoded};n.style.cssText='position:fixed;z-index:2147483647;right:18px;top:18px;padding:12px 16px;border-radius:10px;background:#1c2332;color:#fff;font:14px Segoe UI,sans-serif;box-shadow:0 6px 28px #0008';document.documentElement.appendChild(n);setTimeout(()=>n.remove(),3500);}})();"
+    ));
+    let script_cef = CefString::from(script.as_str());
+    let source = CefString::from("https://session-browser.invalid/password-autofill-notice");
+    frame.execute_java_script(Some(&script_cef), Some(&source), 0);
+    use zeroize::Zeroize;
+    script.zeroize();
+}
 
 fn show_find_bar(browser: &mut Browser) {
     if let Some(frame) = browser.main_frame() {
@@ -619,6 +747,15 @@ wrap_input_handler! {
                     load_internal_page(browser, &self.internal_pages, groups_url);
                 }
                 BrowserShortcut::FindInPage => show_find_bar(browser),
+                BrowserShortcut::AutofillSavedPassword => {
+                    show_saved_password_chooser(
+                        browser,
+                        &self.session_context,
+                        &self.tab_id,
+                        &self.internal_pages,
+                    );
+                }
+
                 BrowserShortcut::ShowPasswordVault => {
                     let page_url = {
                         let Ok(session_context) = self.session_context.lock() else {
@@ -733,6 +870,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(48, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::ZoomReset)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(70, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::AutofillSavedPassword)
         );
         assert_eq!(
             classify_shortcut(&key_event(70, MODIFIER_PRIMARY)),
