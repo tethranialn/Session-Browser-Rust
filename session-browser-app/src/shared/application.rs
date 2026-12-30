@@ -15,6 +15,7 @@ use super::{
 enum TabButtonAction {
     NewTab,
     Activate(String),
+    TogglePinned(String),
     Close(String),
 }
 
@@ -37,6 +38,15 @@ wrap_button_delegate! {
                         if let Ok(mut slot) = cell.lock() {
                             if let Some(state) = slot.as_mut() {
                                 state.activate_tab(tab_id);
+                            }
+                        }
+                    }
+                }
+                TabButtonAction::TogglePinned(tab_id) => {
+                    if let Some(cell) = self.tab_state.upgrade() {
+                        if let Ok(mut slot) = cell.lock() {
+                            if let Some(state) = slot.as_mut() {
+                                state.toggle_tab_pinned(tab_id);
                             }
                         }
                     }
@@ -67,7 +77,9 @@ struct WindowTabEntry {
     title: String,
     browser_view: BrowserView,
     title_button: LabelButton,
+    pin_button: LabelButton,
     close_button: LabelButton,
+    pinned: bool,
 }
 
 pub(super) struct WindowTabState {
@@ -196,6 +208,17 @@ impl WindowTabState {
         if self.tabs.iter().any(|tab| tab.tab_id == tab_id) {
             return false;
         }
+        let pinned = self
+            .session_context
+            .lock()
+            .ok()
+            .and_then(|context| {
+                context
+                    .as_ref()
+                    .map(|context| context.is_tab_pinned(&tab_id))
+            })
+            .unwrap_or(false);
+
         let mut delegate = SessionTabButtonDelegate::new(
             self.tab_state.clone(),
             TabButtonAction::Activate(tab_id.clone()),
@@ -209,13 +232,20 @@ impl WindowTabState {
             height: 32,
         };
         button.set_minimum_size(Some(&size));
-        let mut button_view = View::from(&button);
-        self.strip.add_child_view(Some(&mut button_view));
-        self.strip_layout.set_flex_for_view(Some(&mut button_view), 1);
 
-        let mut browser_child = View::from(&browser_view);
-        self.content.add_child_view(Some(&mut browser_child));
-        browser_child.set_visible(if tab_id == self.active_tab_id { 1 } else { 0 });
+        let mut pin_delegate = SessionTabButtonDelegate::new(
+            self.tab_state.clone(),
+            TabButtonAction::TogglePinned(tab_id.clone()),
+        );
+        let pin_label = CefString::from(if pinned { "◆" } else { "◇" });
+        let Some(pin_button) = label_button_create(Some(&mut pin_delegate), Some(&pin_label)) else {
+            return false;
+        };
+        let pin_size = Size {
+            width: 26,
+            height: 32,
+        };
+        pin_button.set_minimum_size(Some(&pin_size));
 
         let mut close_delegate = SessionTabButtonDelegate::new(
             self.tab_state.clone(),
@@ -232,15 +262,29 @@ impl WindowTabState {
             height: 32,
         };
         close_button.set_minimum_size(Some(&close_size));
+
+        let mut button_view = View::from(&button);
+        self.strip.add_child_view(Some(&mut button_view));
+        self.strip_layout.set_flex_for_view(Some(&mut button_view), 1);
+
+        let mut pin_view = View::from(&pin_button);
+        self.strip.add_child_view(Some(&mut pin_view));
+
         let mut close_view = View::from(&close_button);
         self.strip.add_child_view(Some(&mut close_view));
+
+        let mut browser_child = View::from(&browser_view);
+        self.content.add_child_view(Some(&mut browser_child));
+        browser_child.set_visible(if tab_id == self.active_tab_id { 1 } else { 0 });
 
         self.tabs.push(WindowTabEntry {
             tab_id,
             title: title.to_owned(),
             browser_view,
             title_button: button,
+            pin_button,
             close_button,
+            pinned,
         });
         self.move_plus_to_end();
         self.window.layout();
@@ -258,19 +302,51 @@ impl WindowTabState {
         self.strip.remove_child_view(Some(&mut plus_view));
         for tab in &self.tabs {
             let mut title = View::from(&tab.title_button);
+            let mut pin = View::from(&tab.pin_button);
             let mut close = View::from(&tab.close_button);
             self.strip.remove_child_view(Some(&mut title));
+            self.strip.remove_child_view(Some(&mut pin));
             self.strip.remove_child_view(Some(&mut close));
         }
         for tab in &self.tabs {
             let mut title = View::from(&tab.title_button);
+            let mut pin = View::from(&tab.pin_button);
             let mut close = View::from(&tab.close_button);
             self.strip.add_child_view(Some(&mut title));
             self.strip_layout.set_flex_for_view(Some(&mut title), 1);
+            self.strip.add_child_view(Some(&mut pin));
             self.strip.add_child_view(Some(&mut close));
         }
         self.strip.add_child_view(Some(&mut plus_view));
         self.window.layout();
+    }
+
+    /// Pin or unpin a tab. Pinned tabs stay at the start of the strip.
+    pub(super) fn toggle_tab_pinned(&mut self, tab_id: &str) -> bool {
+        let Ok(mut context_guard) = self.session_context.lock() else {
+            return false;
+        };
+        let Some(context) = context_guard.as_mut() else {
+            return false;
+        };
+        let was_pinned = context.is_tab_pinned(tab_id);
+        if let Err(error) = context.set_tab_pinned(tab_id, !was_pinned) {
+            eprintln!("Could not change pinned state for tab {tab_id}: {error}");
+            return false;
+        }
+
+        // BrowserWorkspace applies a stable pinned-first partition. Mirror that
+        // exact order in CEF Views before rebuilding the native button strip.
+        self.tabs
+            .sort_by_key(|tab| !context.is_tab_pinned(&tab.tab_id));
+        for tab in &mut self.tabs {
+            tab.pinned = context.is_tab_pinned(&tab.tab_id);
+            let label = CefString::from(if tab.pinned { "◆" } else { "◇" });
+            tab.pin_button.set_text(Some(&label));
+        }
+        drop(context_guard);
+        self.rebuild_tab_button_order();
+        true
     }
 
     /// Move the active tab within its pinned or unpinned section and save the order.
@@ -421,9 +497,11 @@ impl WindowTabState {
         };
         let removed = self.tabs.remove(index);
         let mut button = View::from(&removed.title_button);
+        let mut pin_button = View::from(&removed.pin_button);
         let mut close_button = View::from(&removed.close_button);
         let mut browser = View::from(&removed.browser_view);
         self.strip.remove_child_view(Some(&mut button));
+        self.strip.remove_child_view(Some(&mut pin_button));
         self.strip.remove_child_view(Some(&mut close_button));
         self.content.remove_child_view(Some(&mut browser));
 
