@@ -47,6 +47,7 @@ fn library_error(error: LibraryError) -> io::Error {
 }
 
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_GROUP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn next_tab_id() -> String {
     let timestamp = SystemTime::now()
@@ -55,6 +56,15 @@ fn next_tab_id() -> String {
         .as_nanos();
     let sequence = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
     format!("tab_{timestamp:x}_{sequence:x}")
+}
+
+fn next_isolated_group_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed);
+    format!("group_isolated_{timestamp:x}_{sequence:x}")
 }
 
 impl SessionContext {
@@ -141,6 +151,38 @@ impl SessionContext {
     ) -> Result<(), Box<dyn Error>> {
         self.workspace.create_tab(group_id, tab_id, anonymous)?;
         self.save()
+    }
+
+    /// Create a new isolated session group for a web page and add its first tab.
+    ///
+    /// The group is scoped to the page's host. Every tab in an isolated group
+    /// receives its own persistent Chromium partition, separate from the shared
+    /// normal-browser profile and from other isolated groups.
+    pub fn create_isolated_group_tab(
+        &mut self,
+        url: &str,
+        title: &str,
+    ) -> Result<(String, String), Box<dyn Error>> {
+        let parsed = session_browser_core::core::security::parse_web_url(url)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, format!("invalid isolated-group URL: {error:?}")))?;
+        let domain = parsed
+            .host_str()
+            .filter(|host| !host.is_empty())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "isolated group requires a website host"))?
+            .to_owned();
+        let group_id = next_isolated_group_id();
+        self.workspace.create_group(
+            group_id.clone(),
+            GroupKind::Isolated,
+            Some(domain),
+        )?;
+
+        let tab_id = next_tab_id();
+        self.workspace.create_tab(&group_id, tab_id.clone(), false)?;
+        self.workspace.update_tab_navigation(&tab_id, Some(url.to_owned()), title)?;
+        self.workspace.select_tab(&tab_id)?;
+        self.save()?;
+        Ok((group_id, tab_id))
     }
 
     /// Create a new tab in the same group as an existing tab, then activate it.

@@ -458,6 +458,96 @@ pub(super) fn open_new_browser_window_at_url(
     }
 }
 
+/// Open the current page in a new isolated session group.
+pub(super) fn open_isolated_group_window(
+    session_context: Arc<Mutex<Option<SessionContext>>>,
+    handler: Arc<Mutex<SessionHandler>>,
+    runtime_style: RuntimeStyle,
+    initial_url: &str,
+) {
+    let (group_id, tab_id, navigation_policy, mut request_context, start_page_url) = {
+        let Ok(mut context_guard) = session_context.lock() else {
+            eprintln!("Cannot create an isolated session: workspace state is locked");
+            return;
+        };
+        let Some(context) = context_guard.as_mut() else {
+            eprintln!("Cannot create an isolated session: workspace state is unavailable");
+            return;
+        };
+        let (group_id, tab_id) = match context.create_isolated_group_tab(initial_url, "Isolated session") {
+            Ok(created) => created,
+            Err(error) => {
+                eprintln!("Cannot create an isolated session: {error}");
+                return;
+            }
+        };
+        let navigation_policy = match context.navigation_policy(&tab_id) {
+            Ok(policy) => policy,
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot read isolated-session navigation policy: {error}");
+                return;
+            }
+        };
+        let request_context = match context.context_for_tab(&tab_id) {
+            Ok(request_context) => request_context.clone(),
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot create isolated Chromium profile: {error}");
+                return;
+            }
+        };
+        let start_page_url = resources::start_page_url(context.library(), true);
+        (group_id, tab_id, navigation_policy, request_context, start_page_url)
+    };
+
+    let url = CefString::from(initial_url);
+    let settings = BrowserSettings::default();
+    let mut client = SessionBrowserClient::new(
+        handler,
+        navigation_policy,
+        tab_id.clone(),
+        start_page_url,
+        session_context.clone(),
+        Arc::new(Mutex::new(std::collections::HashSet::new())),
+    );
+    let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
+    let Some(browser_view) = browser_view_create(
+        Some(&mut client),
+        Some(&url),
+        Some(&settings),
+        None,
+        Some(&mut request_context),
+        Some(&mut browser_view_delegate),
+    ) else {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+                let _ = context.close_group(&group_id);
+            }
+        }
+        eprintln!("CEF failed to create the isolated-session browser view");
+        return;
+    };
+
+    let mut window_delegate = SessionWindowDelegate::new(
+        RefCell::new(Some(browser_view)),
+        runtime_style,
+        ShowState::NORMAL,
+        Some(session_context.clone()),
+        Some(tab_id.clone()),
+    );
+    if window_create_top_level(Some(&mut window_delegate)).is_none() {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+                let _ = context.close_group(&group_id);
+            }
+        }
+        eprintln!("CEF failed to create the isolated-session window");
+    }
+}
+
 /// Reopen the last regular tab closed in this browser process.
 pub(super) fn reopen_closed_browser_tab(
     session_context: Arc<Mutex<Option<SessionContext>>>,

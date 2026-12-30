@@ -1,6 +1,8 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
 use crate::shared::{
-    application::{open_new_browser_window, reopen_closed_browser_tab},
+    application::{
+        open_isolated_group_window, open_new_browser_window, reopen_closed_browser_tab,
+    },
     engine::cef::SessionHandler,
     sessions::SessionContext,
     ui::resources,
@@ -44,6 +46,7 @@ enum BrowserShortcut {
     ViewSource,
     NewWindow,
     NewPrivateWindow,
+    NewIsolatedGroup,
     NewTab,
     ReopenClosedTab,
     StopLoading,
@@ -76,6 +79,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         189 | 109 if primary => Some(BrowserShortcut::ZoomOut), // Minus / numpad -
         48 | 96 if primary => Some(BrowserShortcut::ZoomReset), // 0 / numpad 0
         78 if primary && shift => Some(BrowserShortcut::NewPrivateWindow), // Ctrl+Shift+N
+        71 if primary && shift => Some(BrowserShortcut::NewIsolatedGroup), // Ctrl+Shift+G
         27 if event.modifiers & (MODIFIER_PRIMARY | MODIFIER_ALT | MODIFIER_SHIFT) == 0 => {
             Some(BrowserShortcut::StopLoading)
         } // Escape
@@ -252,6 +256,20 @@ wrap_input_handler! {
                 BrowserShortcut::ViewSource => {
                     if let Some(frame) = browser.main_frame() {
                         frame.view_source();
+                    }
+                }
+                BrowserShortcut::NewIsolatedGroup => {
+                    let Some(frame) = browser.main_frame() else {
+                        return 1;
+                    };
+                    let url = CefString::from(&frame.url()).to_string();
+                    if let Some(host) = browser.host() {
+                        open_isolated_group_window(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            host.runtime_style(),
+                            &url,
+                        );
                     }
                 }
                 BrowserShortcut::NewWindow | BrowserShortcut::NewPrivateWindow => {
@@ -511,6 +529,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(78, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::NewPrivateWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(71, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::NewIsolatedGroup)
         );
         assert_eq!(
             classify_shortcut(&key_event(27, 0)),
