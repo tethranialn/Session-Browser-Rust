@@ -608,6 +608,26 @@ impl SessionContext {
         self.workspace.active_tab_id()
     }
 
+    /// Return the ordered, persistent tab metadata for the group containing a tab.
+    /// Anonymous tabs are never returned by this restoration API.
+    pub fn tabs_in_group_for(
+        &self,
+        tab_id: &str,
+    ) -> Result<Vec<(String, Option<String>, String)>, WorkspaceError> {
+        let group = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .ok_or(WorkspaceError::TabNotFound)?;
+        Ok(group
+            .tabs
+            .iter()
+            .filter(|tab| !tab.identity.anonymous)
+            .map(|tab| (tab.identity.id.clone(), tab.url.clone(), tab.title.clone()))
+            .collect())
+    }
+
     pub fn tab_url(&self, tab_id: &str) -> Option<&str> {
         self.workspace.tab(tab_id)?.url.as_deref()
     }

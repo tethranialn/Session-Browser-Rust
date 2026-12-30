@@ -130,8 +130,40 @@ impl WindowTabState {
             tab_state,
             closing_window: false,
         };
-        if !state.add_browser_view(initial_tab_id, initial_view, "Новая вкладка") {
+        if !state.add_browser_view(initial_tab_id.clone(), initial_view, "Новая вкладка") {
             return None;
+        }
+
+        // Restore the remaining tabs from the same workspace group in their
+        // persisted order. Each BrowserView receives its own profile context.
+        let saved_tabs = session_context
+            .lock()
+            .ok()
+            .and_then(|context| {
+                context
+                    .as_ref()
+                    .and_then(|context| context.tabs_in_group_for(&initial_tab_id).ok())
+            })
+            .unwrap_or_default();
+        for (tab_id, saved_url, saved_title) in saved_tabs {
+            if tab_id == initial_tab_id {
+                continue;
+            }
+            if let Some((browser_view, title)) = create_saved_browser_view(
+                &session_context,
+                &handler,
+                runtime_style,
+                &tab_id,
+                saved_url,
+                saved_title,
+                &state.tab_state,
+            ) {
+                if !state.add_browser_view(tab_id, browser_view, &title) {
+                    eprintln!("Could not restore a saved tab into the native tab strip");
+                }
+            } else {
+                eprintln!("Could not restore saved browser tab {tab_id}");
+            }
         }
 
         let mut plus_delegate = SessionTabButtonDelegate::new(
@@ -324,6 +356,71 @@ impl WindowTabState {
         self.window.layout();
         None
     }
+}
+
+fn create_saved_browser_view(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    handler: &Arc<Mutex<SessionHandler>>,
+    runtime_style: RuntimeStyle,
+    tab_id: &str,
+    saved_url: Option<String>,
+    saved_title: String,
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+) -> Option<(BrowserView, String)> {
+    let (navigation_policy, mut request_context, start_page_url, url_to_load) = {
+        let mut context_guard = session_context.lock().ok()?;
+        let context = context_guard.as_mut()?;
+        if context.is_anonymous_tab(tab_id) {
+            return None;
+        }
+        let navigation_policy = context.navigation_policy(tab_id).ok()?;
+        let request_context = context.context_for_tab(tab_id).ok()?.clone();
+        let start_page_url = resources::start_page_url_with_provider(
+            context.library(),
+            true,
+            context.settings().search_provider,
+        );
+        let open_start_page = context.settings().open_start_page_on_startup;
+        let url_to_load = saved_url.unwrap_or_else(|| {
+            if open_start_page {
+                start_page_url.clone()
+            } else {
+                "about:blank".to_owned()
+            }
+        });
+        (
+            navigation_policy,
+            request_context,
+            start_page_url,
+            url_to_load,
+        )
+    };
+    let url = CefString::from(url_to_load.as_str());
+    let settings = BrowserSettings::default();
+    let mut client = SessionBrowserClient::new(
+        handler.clone(),
+        navigation_policy,
+        tab_id.to_owned(),
+        start_page_url,
+        session_context.clone(),
+        Arc::new(Mutex::new(std::collections::HashSet::new())),
+        tab_state.clone(),
+    );
+    let mut view_delegate = SessionBrowserViewDelegate::new(runtime_style);
+    let browser_view = browser_view_create(
+        Some(&mut client),
+        Some(&url),
+        Some(&settings),
+        None,
+        Some(&mut request_context),
+        Some(&mut view_delegate),
+    )?;
+    let title = if saved_title.trim().is_empty() {
+        "Новая вкладка".to_owned()
+    } else {
+        saved_title
+    };
+    Some((browser_view, title))
 }
 
 pub(super) fn open_new_tab_in_window(
