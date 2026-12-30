@@ -1131,14 +1131,15 @@ pub(super) fn open_new_browser_window_at_url(
 
     let url = CefString::from(url_to_load.as_str());
     let settings = BrowserSettings::default();
+    let window_tabs = Arc::new(Mutex::new(None));
     let mut client = SessionBrowserClient::new(
-        handler,
+        handler.clone(),
         navigation_policy,
         tab_id.clone(),
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
-        Weak::new(),
+        Arc::downgrade(&window_tabs),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1164,10 +1165,10 @@ pub(super) fn open_new_browser_window_at_url(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
-        None,
-        None,
-        None,
-        None,
+        Some(window_tabs),
+        Some(session_context.clone()),
+        Some(handler),
+        Some(tab_id.clone()),
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
@@ -1225,14 +1226,15 @@ pub(super) fn open_isolated_group_window(
 
     let url = CefString::from(initial_url);
     let settings = BrowserSettings::default();
+    let window_tabs = Arc::new(Mutex::new(None));
     let mut client = SessionBrowserClient::new(
-        handler,
+        handler.clone(),
         navigation_policy,
         tab_id.clone(),
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
-        Weak::new(),
+        Arc::downgrade(&window_tabs),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1259,10 +1261,10 @@ pub(super) fn open_isolated_group_window(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
-        None,
-        None,
-        None,
-        None,
+        Some(window_tabs),
+        Some(session_context.clone()),
+        Some(handler),
+        Some(tab_id.clone()),
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
@@ -1322,14 +1324,15 @@ pub(super) fn open_group_in_new_window(
 
     let url = CefString::from(start_page_url.as_str());
     let settings = BrowserSettings::default();
+    let window_tabs = Arc::new(Mutex::new(None));
     let mut client = SessionBrowserClient::new(
-        handler,
+        handler.clone(),
         navigation_policy,
         tab_id.clone(),
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
-        Weak::new(),
+        Arc::downgrade(&window_tabs),
     );
     let mut view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1355,10 +1358,10 @@ pub(super) fn open_group_in_new_window(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
-        None,
-        None,
-        None,
-        None,
+        Some(window_tabs),
+        Some(session_context.clone()),
+        Some(handler),
+        Some(tab_id.clone()),
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
@@ -1420,14 +1423,15 @@ pub(super) fn reopen_closed_browser_tab(
 
     let url = CefString::from(url_to_load.as_str());
     let settings = BrowserSettings::default();
+    let window_tabs = Arc::new(Mutex::new(None));
     let mut client = SessionBrowserClient::new(
-        handler,
+        handler.clone(),
         navigation_policy,
         tab_id.clone(),
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
-        Weak::new(),
+        Arc::downgrade(&window_tabs),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1453,10 +1457,10 @@ pub(super) fn reopen_closed_browser_tab(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
-        None,
-        None,
-        None,
-        None,
+        Some(window_tabs),
+        Some(session_context.clone()),
+        Some(handler),
+        Some(tab_id.clone()),
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
