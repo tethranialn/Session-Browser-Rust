@@ -58,6 +58,7 @@ pub fn sanitize_download_file_name(value: &str) -> String {
 #[serde(rename_all = "snake_case")]
 pub enum DownloadStatus {
     InProgress,
+    Paused,
     Completed,
     Failed,
     Cancelled,
@@ -137,7 +138,7 @@ impl DownloadStore {
     pub fn mark_interrupted_as_failed(&mut self) -> usize {
         let mut interrupted = 0;
         for record in &mut self.0 {
-            if record.status == DownloadStatus::InProgress {
+            if matches!(record.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
                 record.status = DownloadStatus::Failed;
                 interrupted += 1;
             }
@@ -155,7 +156,9 @@ impl DownloadStore {
     /// Clear terminal records while keeping active transfers visible.
     pub fn clear_finished(&mut self) -> usize {
         let before = self.0.len();
-        self.0.retain(|entry| entry.status == DownloadStatus::InProgress);
+        self.0.retain(|entry| {
+            matches!(entry.status, DownloadStatus::InProgress | DownloadStatus::Paused)
+        });
         before - self.0.len()
     }
 }
@@ -287,6 +290,31 @@ mod tests {
         assert!(store.remove("download_active"));
         assert!(!store.remove("download_active"));
         assert!(store.as_slice().is_empty());
+    }
+
+    #[test]
+    fn paused_downloads_remain_active_and_become_failed_after_restart() {
+        let mut store = DownloadStore::default();
+        for (id, status) in [
+            ("download_active", DownloadStatus::InProgress),
+            ("download_paused", DownloadStatus::Paused),
+            ("download_done", DownloadStatus::Completed),
+        ] {
+            store.upsert(DownloadRecord {
+                id: id.into(),
+                url: format!("https://example.com/{id}"),
+                file_name: format!("{id}.zip"),
+                received_bytes: 10,
+                total_bytes: Some(100),
+                status,
+            }).unwrap();
+        }
+
+        assert_eq!(store.clear_finished(), 1);
+        assert_eq!(store.as_slice().len(), 2);
+        assert_eq!(store.as_slice()[1].status, DownloadStatus::Paused);
+        assert_eq!(store.mark_interrupted_as_failed(), 2);
+        assert!(store.as_slice().iter().all(|record| record.status == DownloadStatus::Failed));
     }
 
     #[test]
