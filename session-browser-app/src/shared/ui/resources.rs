@@ -1,7 +1,8 @@
 use cef::*;
 use session_browser_core::{
+    accounts::AccountStore,
     core::settings::{BrowserSettings, Theme},
-    data::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
+    data::{Account, Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
 };
 
@@ -49,6 +50,61 @@ pub fn settings_page_url(settings: &BrowserSettings) -> String {
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
+}
+
+/// Build the browser identity manager without exposing saved password material.
+pub fn accounts_page_url(accounts: &AccountStore, can_edit: bool) -> String {
+    let html = accounts_page_html(accounts.as_slice(), can_edit);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn accounts_page_html(accounts: &[Account], can_edit: bool) -> String {
+    let create_form = if can_edit {
+        r#"<form class="create-form" action="https://session-browser.invalid/accounts/add" method="get">
+<h2>Добавить профиль</h2>
+<label>Название<input name="name" maxlength="160" placeholder="Например, Работа" required></label>
+<label>Логин или e-mail<input name="username" maxlength="160" placeholder="user@example.com" required></label>
+<button type="submit">Добавить профиль</button>
+</form>"#
+    } else {
+        ""
+    };
+
+    let rows = if accounts.is_empty() {
+        "<p class=\\"empty\\">Профили аккаунтов ещё не добавлены.</p>".to_owned()
+    } else {
+        accounts.iter().map(|account| render_account(account, can_edit)).collect::<String>()
+    };
+
+    let notice = "<p class=\\"note\\">Сейчас здесь хранятся только названия и логины. Автозаполнение и защищённое хранилище паролей ещё не подключены; пароли не запрашиваются и не показываются.</p>";
+    library_page_html("Профили аккаунтов", &format!("{notice}{create_form}{rows}"))
+}
+
+fn render_account(account: &Account, can_edit: bool) -> String {
+    let id = escape_html(&account.id);
+    let controls = if can_edit {
+        format!(
+            r#"<div class="bookmark-controls"><a class="remove" href="https://session-browser.invalid/accounts/remove/{id}">Удалить профиль</a></div>
+<form class="edit-form" action="https://session-browser.invalid/accounts/update" method="get">
+<input type="hidden" name="id" value="{id}">
+<label>Название<input name="name" maxlength="160" value="{}"></label>
+<label>Логин или e-mail<input name="username" maxlength="160" value="{}"></label>
+<button type="submit">Сохранить</button>
+</form>"#,
+            escape_html(&account.name),
+            escape_html(&account.username),
+        )
+    } else {
+        String::new()
+    };
+
+    format!(
+        r#"<article class="row"><strong>{}</strong><small>{}</small>{controls}</article>"#,
+        escape_html(&account.name),
+        escape_html(&account.username),
+    )
 }
 
 fn settings_page_html(settings: &BrowserSettings) -> String {
@@ -546,6 +602,30 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
+
+    #[test]
+    fn account_manager_renders_identity_metadata_without_password_material() {
+        let mut accounts = AccountStore::default();
+        let mut account = Account::new("account_personal", "Personal", "user@example.test");
+        account.encrypted_password = Some("opaque-secret-payload".into());
+        account.has_password = true;
+        accounts.add(account).unwrap();
+
+        let html = accounts_page_html(accounts.as_slice(), true);
+        assert!(html.contains("accounts/add"));
+        assert!(html.contains("accounts/update"));
+        assert!(html.contains("accounts/remove/account_personal"));
+        assert!(html.contains("Personal"));
+        assert!(html.contains("user@example.test"));
+        assert!(html.contains("защищённое хранилище паролей ещё не подключены"));
+        assert!(!html.contains("opaque-secret-payload"));
+        assert!(!html.contains("password="));
+
+        let read_only = accounts_page_html(accounts.as_slice(), false);
+        assert!(!read_only.contains("accounts/add"));
+        assert!(!read_only.contains("accounts/update"));
+        assert!(!read_only.contains("accounts/remove/"));
+    }
 
     #[test]
     fn bookmark_manager_renders_create_edit_folder_and_order_controls() {

@@ -40,6 +40,7 @@ enum BrowserShortcut {
     ShowHistory,
     ShowBookmarks,
     ShowSettings,
+    ShowAccounts,
     OpenDownloadsDirectory,
     ToggleFullscreen,
     OpenDeveloperTools,
@@ -101,6 +102,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         72 if primary => Some(BrowserShortcut::ShowHistory), // H
         79 if primary && shift => Some(BrowserShortcut::ShowBookmarks), // Shift+O
         188 if primary => Some(BrowserShortcut::ShowSettings), // Ctrl+,
+        77 if primary && shift => Some(BrowserShortcut::ShowAccounts), // Ctrl+Shift+M
         74 if primary && shift => Some(BrowserShortcut::OpenDownloadsDirectory), // Shift+J
         74 if primary => Some(BrowserShortcut::ShowDownloads), // J
         _ => None,
@@ -402,6 +404,21 @@ wrap_input_handler! {
                     };
                     load_internal_page(browser, &self.internal_pages, settings_url);
                 }
+                BrowserShortcut::ShowAccounts => {
+                    let accounts_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        resources::accounts_page_url(
+                            session_context.accounts(),
+                            !session_context.is_anonymous_tab(&self.tab_id),
+                        )
+                    };
+                    load_internal_page(browser, &self.internal_pages, accounts_url);
+                }
                 BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
@@ -593,6 +610,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(188, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::ShowSettings)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(77, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ShowAccounts)
         );
     }
 

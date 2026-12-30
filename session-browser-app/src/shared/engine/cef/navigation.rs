@@ -359,6 +359,33 @@ mod download_action_tests {
                 direction: BookmarkMoveDirection::Down,
             })
         );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/accounts/add?name=Work&username=user%40example.test"),
+            Some(LibraryAction::AddAccount {
+                name: "Work".into(),
+                username: "user@example.test".into(),
+            })
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/accounts/update?id=account_personal&name=Private&username=me%40example.test"),
+            Some(LibraryAction::UpdateAccount {
+                id: "account_personal".into(),
+                name: "Private".into(),
+                username: "me@example.test".into(),
+            })
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/accounts/remove/account_personal"),
+            Some(LibraryAction::RemoveAccount("account_personal".into()))
+        );
+        for invalid in [
+            "https://session-browser.invalid/accounts/add?name=&username=user%40example.test",
+            "https://session-browser.invalid/accounts/add?name=Work&username=bad&extra=value",
+            "https://session-browser.invalid/accounts/update?id=../state&name=Work&username=user",
+            "https://session-browser.invalid/accounts/remove/../../state",
+        ] {
+            assert!(parse_library_action(invalid).is_none());
+        }
         for invalid in [
             "https://session-browser.invalid/bookmarks/add?url=javascript%3Aalert(1)&title=X&folder=",
             "https://session-browser.invalid/bookmarks/add?url=https%3A%2F%2Fexample.com&title=One&title=Two&folder=",
@@ -611,6 +638,16 @@ enum LibraryAction {
         id: String,
         direction: BookmarkMoveDirection,
     },
+    AddAccount {
+        name: String,
+        username: String,
+    },
+    UpdateAccount {
+        id: String,
+        name: String,
+        username: String,
+    },
+    RemoveAccount(String),
     RemoveBookmark(String),
     RemoveDownload(String),
     ClearFinishedDownloads,
@@ -623,6 +660,7 @@ enum BookmarkMoveDirection {
 }
 
 static NEXT_BOOKMARK_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_ACCOUNT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn next_bookmark_id() -> String {
     let timestamp = SystemTime::now()
@@ -631,6 +669,15 @@ fn next_bookmark_id() -> String {
         .as_nanos();
     let sequence = NEXT_BOOKMARK_ID.fetch_add(1, Ordering::Relaxed);
     format!("bookmark_{timestamp:x}_{sequence:x}")
+}
+
+fn next_account_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = NEXT_ACCOUNT_ID.fetch_add(1, Ordering::Relaxed);
+    format!("account_{timestamp:x}_{sequence:x}")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -712,6 +759,14 @@ fn is_bookmark_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
+fn is_account_id(value: &str) -> bool {
+    value.starts_with("account_")
+        && value.len() <= 80
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 fn parse_library_action(url: &str) -> Option<LibraryAction> {
     const ORIGIN: &str = "https://session-browser.invalid/";
 
@@ -746,6 +801,38 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
             title,
             folder: (!folder.trim().is_empty()).then_some(folder),
         });
+    }
+
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}accounts/add?")) {
+        let values = parse_form_query(query, &["name", "username"])?;
+        let name = values.get("name")?.trim().to_owned();
+        let username = values.get("username")?.trim().to_owned();
+        if name.is_empty() || username.is_empty()
+            || name.chars().count() > 160 || username.chars().count() > 160
+        {
+            return None;
+        }
+        return Some(LibraryAction::AddAccount { name, username });
+    }
+
+    if let Some(query) = url.strip_prefix(&format!("{ORIGIN}accounts/update?")) {
+        let values = parse_form_query(query, &["id", "name", "username"])?;
+        let id = values.get("id")?.clone();
+        let name = values.get("name")?.trim().to_owned();
+        let username = values.get("username")?.trim().to_owned();
+        if !is_account_id(&id) || name.is_empty() || username.is_empty()
+            || name.chars().count() > 160 || username.chars().count() > 160
+        {
+            return None;
+        }
+        return Some(LibraryAction::UpdateAccount { id, name, username });
+    }
+
+    if let Some(path) = url.strip_prefix(&format!("{ORIGIN}accounts/remove/")) {
+        if is_account_id(path) {
+            return Some(LibraryAction::RemoveAccount(path.to_owned()));
+        }
+        return None;
     }
 
     if let Some(path) = url.strip_prefix(&format!("{ORIGIN}bookmarks/move/")) {
@@ -967,6 +1054,40 @@ fn apply_library_action(
                 context.library().bookmarks.as_slice(),
                 true,
             ))
+        }
+        LibraryAction::AddAccount { name, username } => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify saved account profiles",
+                ).into());
+            }
+            context.add_account(session_browser_core::accounts::Account::new(
+                next_account_id(),
+                name,
+                username,
+            ))?;
+            Ok(resources::accounts_page_url(context.accounts(), true))
+        }
+        LibraryAction::UpdateAccount { id, name, username } => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify saved account profiles",
+                ).into());
+            }
+            context.update_account(&id, name, username)?;
+            Ok(resources::accounts_page_url(context.accounts(), true))
+        }
+        LibraryAction::RemoveAccount(id) => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify saved account profiles",
+                ).into());
+            }
+            context.remove_account(&id)?;
+            Ok(resources::accounts_page_url(context.accounts(), true))
         }
         LibraryAction::RemoveBookmark(id) => {
             if context.is_anonymous_tab(tab_id) {

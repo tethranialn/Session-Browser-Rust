@@ -3,7 +3,7 @@
 use cef::*;
 use session_browser_core::{
     GroupKind,
-    accounts::AccountStore,
+    accounts::{Account, AccountStore},
     data::{Bookmark, DownloadRecord, LibraryError, LibrarySuggestion},
     core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
     library::BrowserLibrary,
@@ -578,6 +578,46 @@ impl SessionContext {
 
     pub fn accounts_mut(&mut self) -> &mut AccountStore {
         &mut self.persisted_state.accounts
+    }
+
+    /// Add a browser identity profile and persist the updated state.
+    /// Password material is deliberately not accepted by this method.
+    pub fn add_account(&mut self, account: Account) -> Result<(), Box<dyn Error>> {
+        self.persisted_state.accounts.add(account).map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("invalid account profile: {error:?}"))
+        })?;
+        self.save()
+    }
+
+    /// Update the display name and username of an existing browser identity.
+    /// Opaque encrypted password material is preserved from the stored record.
+    pub fn update_account(
+        &mut self,
+        id: &str,
+        name: String,
+        username: String,
+    ) -> Result<(), Box<dyn Error>> {
+        let existing = self.persisted_state.accounts.as_slice()
+            .iter()
+            .find(|account| account.id == id)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account profile was not found"))?;
+        let mut updated = existing;
+        updated.name = name;
+        updated.username = username;
+        self.persisted_state.accounts.update(updated).map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("invalid account profile: {error:?}"))
+        })?;
+        self.save()
+    }
+
+    /// Remove one browser identity profile.
+    pub fn remove_account(&mut self, id: &str) -> Result<Account, Box<dyn Error>> {
+        let removed = self.persisted_state.accounts.remove(id).map_err(|error| {
+            io::Error::new(io::ErrorKind::NotFound, format!("account profile was not found: {error:?}"))
+        })?;
+        self.save()?;
+        Ok(removed)
     }
 
     pub fn library(&self) -> &BrowserLibrary {
