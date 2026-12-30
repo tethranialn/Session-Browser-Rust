@@ -61,3 +61,6 @@ cargo test --manifest-path rust-core/Cargo.toml --locked
 ```
 
 MIT. См. [LICENSE](LICENSE).
+
+
+Разрешения: для отдельных origin, групп и всего браузера сохраняются уровни Ask / Allow / Deny с приоритетом site → group → browser. Режим Ask пока работает как default-deny; интерактивный системный запрос остаётся отдельной задачей.

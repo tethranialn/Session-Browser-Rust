@@ -13,7 +13,7 @@ use session_browser_core::{
     data::{downloads::sanitize_download_file_name, DownloadStatus},
     data::password_vault::MAX_PASSWORD_CSV_BYTES,
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
-    permissions::{PermissionDecision, PermissionName, canonical_origin},
+    permissions::{PermissionDecision, PermissionDefault, PermissionName, canonical_origin},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -1340,6 +1340,11 @@ enum GroupAction {
     Create { name: String, kind: GroupKind, domain: Option<String> },
     Rename { id: String, name: String },
     SetColor { id: String, color: Option<String> },
+    SetPermissionDefault {
+        id: String,
+        permission: PermissionName,
+        value: PermissionDefault,
+    },
     Close(String),
     Open(String),
 }
@@ -1395,6 +1400,23 @@ fn parse_group_action(url: &str) -> Option<GroupAction> {
         };
         return Some(GroupAction::SetColor { id: id.to_owned(), color });
     }
+    if let Some(path) = url.strip_prefix(&format!("{ORIGIN}groups/permission/")) {
+        let mut parts = path.split('/');
+        let id = parts.next()?;
+        let permission = PermissionName::from_slug(parts.next()?)?;
+        let value = PermissionDefault::from_slug(parts.next()?)?;
+        if parts.next().is_some()
+            || !valid_group_id(id)
+            || !crate::shared::sessions::context::SITE_PERMISSION_NAMES.contains(&permission)
+        {
+            return None;
+        }
+        return Some(GroupAction::SetPermissionDefault {
+            id: id.to_owned(),
+            permission,
+            value,
+        });
+    }
     if let Some(id) = url.strip_prefix(&format!("{ORIGIN}groups/close/")) {
         return valid_group_id(id).then(|| GroupAction::Close(id.to_owned()));
     }
@@ -1425,6 +1447,9 @@ fn apply_group_action(
         }
         GroupAction::Rename { id, name } => context.rename_group(&id, &name)?,
         GroupAction::SetColor { id, color } => context.set_group_color(&id, color.as_deref())?,
+        GroupAction::SetPermissionDefault { id, permission, value } => {
+            context.set_group_permission_default(&id, permission, value)?;
+        }
         GroupAction::Close(id) => context.close_group(&id)?,
         GroupAction::Open(_) => {
             return Err(std::io::Error::new(
@@ -1462,6 +1487,7 @@ enum SettingsAction {
     SidePanelWidth(u16),
     SplitRatio(f32),
     Zoom(f32),
+    PermissionDefault(PermissionName, PermissionDefault),
 }
 
 fn parse_settings_action(url: &str) -> Option<SettingsAction> {
@@ -1519,6 +1545,21 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
             "0_6" => Some(SettingsAction::SplitRatio(0.6)),
             _ => None,
         },
+        "permission-default" => {
+            let (permission_slug, default_slug) = [
+                ("-ask", "ask"),
+                ("-allow", "allow"),
+                ("-deny", "deny"),
+            ]
+            .iter()
+            .find_map(|(suffix, default)| value.strip_suffix(suffix).map(|permission| (permission, *default)))?;
+            let permission = PermissionName::from_slug(permission_slug)?;
+            if !crate::shared::sessions::context::SITE_PERMISSION_NAMES.contains(&permission) {
+                return None;
+            }
+            PermissionDefault::from_slug(default_slug)
+                .map(|value| SettingsAction::PermissionDefault(permission, value))
+        }
         "zoom" => match value {
             "0_5" => Some(SettingsAction::Zoom(0.5)),
             "0_75" => Some(SettingsAction::Zoom(0.75)),
@@ -1586,6 +1627,9 @@ fn apply_settings_action(
         SettingsAction::SidePanelWidth(width) => settings.side_panel_width = width,
         SettingsAction::SplitRatio(ratio) => settings.split_ratio = ratio,
         SettingsAction::Zoom(zoom) => settings.zoom = zoom,
+        SettingsAction::PermissionDefault(permission, value) => {
+            settings.set_permission_default(permission, value);
+        }
     }
     let zoom = context.settings().zoom;
     context.save()?;

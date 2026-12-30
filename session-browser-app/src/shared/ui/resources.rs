@@ -6,7 +6,7 @@ use session_browser_core::{
     core::settings::{BrowserSettings, Theme},
     data::{Account, Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
-    permissions::{PermissionDecision, PermissionName},
+    permissions::{PermissionDecision, PermissionDefault, PermissionName},
     tabs::{GroupKind, WorkspaceGroup},
     core::settings::SearchProvider,
 };
@@ -357,6 +357,39 @@ fn render_group(group: &WorkspaceGroup, can_edit: bool) -> String {
             escape_html(tab.url.as_deref().unwrap_or("Новая вкладка")),
         )).collect::<String>()
     };
+    let permission_defaults = if can_edit {
+        crate::shared::sessions::context::SITE_PERMISSION_NAMES
+            .iter()
+            .map(|permission| {
+                let current = group.permission_defaults.get(permission)
+                    .copied()
+                    .unwrap_or(PermissionDefault::Ask);
+                let options = [
+                    PermissionDefault::Ask,
+                    PermissionDefault::Allow,
+                    PermissionDefault::Deny,
+                ]
+                .iter()
+                .map(|value| {
+                    let active = if current == *value { " active" } else { "" };
+                    format!(
+                        r#"<a class="option{active}" href="https://session-browser.invalid/groups/permission/{id}/{}/{}">{}</a>"#,
+                        permission.slug(),
+                        value.slug(),
+                        value.label(),
+                    )
+                })
+                .collect::<String>();
+                format!(
+                    r#"<div class="setting"><span class="label">{}</span><div class="options">{options}</div></div>"#,
+                    permission.label(),
+                )
+            })
+            .collect::<String>()
+    } else {
+        String::new()
+    };
+
     let controls = if can_edit {
         let close = if group.tabs.is_empty() {
             format!(r#"<a class="remove" href="https://session-browser.invalid/groups/close/{id}">Удалить пустую группу</a>"#)
@@ -376,7 +409,11 @@ fn render_group(group: &WorkspaceGroup, can_edit: bool) -> String {
 <a href="https://session-browser.invalid/groups/color/{id}/e0a34a">Янтарный</a>
 <a href="https://session-browser.invalid/groups/color/{id}/d98bd6">Розовый</a>
 <a href="https://session-browser.invalid/groups/color/{id}/clear">Сбросить цвет</a>
-</div>"#,
+</div>
+<details class="permission-defaults"><summary>Разрешения группы</summary>
+<p class="note">Правила сайта имеют приоритет над группой. Настройка «Спрашивать» остаётся безопасным запретом до появления диалога запроса.</p>
+{permission_defaults}
+</details>"#,
             escape_html(&group.name),
         )
     } else {
@@ -550,6 +587,32 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     })
     .collect::<String>();
 
+    let permission_defaults = crate::shared::sessions::context::SITE_PERMISSION_NAMES
+        .iter()
+        .map(|permission| {
+            let current = settings.permission_default(*permission);
+            let options = [
+                PermissionDefault::Ask,
+                PermissionDefault::Allow,
+                PermissionDefault::Deny,
+            ]
+            .iter()
+            .map(|value| {
+                setting_option(
+                    "permission-default",
+                    &format!("{}-{}", permission.slug(), value.slug()),
+                    value.label(),
+                    current == *value,
+                )
+            })
+            .collect::<String>();
+            format!(
+                r#"<div class="setting"><span class="label">{}</span><div class="options">{options}</div></div>"#,
+                permission.label(),
+            )
+        })
+        .collect::<String>();
+
     let width_options = [280u16, 320, 380, 460, 560, 680]
         .iter()
         .map(|width| {
@@ -608,6 +671,10 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 <div class="setting"><span class="label">Масштаб страниц</span><div class="options">{zoom_options}</div></div>
 <div class="setting"><span class="label">Ширина боковой панели</span><div class="options">{width_options}</div></div>
 <div class="setting"><span class="label">Разделение боковой панели</span><div class="options">{split_options}</div></div>
+</section>
+<section><h2>Разрешения сайтов по умолчанию</h2>
+<p class="note">Настройки применяются как общий fallback. Правило конкретного сайта важнее; разрешения группы имеют приоритет над глобальными. «Спрашивать» не даёт разрешение автоматически.</p>
+{permission_defaults}
 </section>
 <section><h2>Производительность и запуск</h2>
 <div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
