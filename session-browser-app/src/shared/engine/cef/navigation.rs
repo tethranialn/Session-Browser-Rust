@@ -48,6 +48,56 @@ wrap_request_handler! {
 
             let url = CefString::from(&request.url()).to_string();
 
+            if let Some(origin) = parse_site_data_action(&url) {
+                let source_origin = frame.as_ref().and_then(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    let parsed = Url::parse(&source_url).ok()?;
+                    if !matches!(parsed.scheme(), "http" | "https") {
+                        return None;
+                    }
+                    session_browser_core::permissions::canonical_origin(
+                        &parsed.origin().ascii_serialization(),
+                    )
+                });
+                let is_authorized = user_gesture != 0
+                    && frame.as_ref().is_some_and(|frame| frame.is_main() != 0)
+                    && source_origin.as_deref() == Some(origin.as_str())
+                    && self.internal_pages.lock().is_ok_and(|mut pages| pages.remove(&url));
+
+                if is_authorized {
+                    let cookie_manager = {
+                        let Ok(mut guard) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(context) = guard.as_mut() else {
+                            return 1;
+                        };
+                        let manager = context
+                            .context_for_tab(&self.tab_id)
+                            .ok()
+                            .and_then(|request_context| request_context.cookie_manager(None));
+                        if let Err(error) = context.clear_site_permissions(&self.tab_id, &origin) {
+                            eprintln!("Could not clear site permission rules: {error}");
+                        }
+                        manager
+                    };
+
+                    if let Some(cookie_manager) = cookie_manager {
+                        let origin_string = CefString::from(origin.as_str());
+                        cookie_manager.delete_cookies(Some(&origin_string), None, None);
+                        cookie_manager.flush_store(None);
+                    }
+
+                    if let Some(frame) = frame {
+                        let script = CefString::from(CLEAR_SITE_STORAGE_SCRIPT);
+                        let source = CefString::from("https://session-browser.invalid/clear-site-storage");
+                        frame.execute_java_script(Some(&script), Some(&source), 0);
+                    }
+                }
+                // This is a one-shot, native context-menu confirmation route.
+                return 1;
+            }
+
             if let Some(action) = parse_find_action(&url) {
                 let allowed = frame
                     .as_ref()
@@ -291,6 +341,58 @@ fn parse_find_action(url: &str) -> Option<FindAction> {
         find_next,
     })
 }
+
+fn parse_site_data_action(url: &str) -> Option<String> {
+    let encoded = url.strip_prefix("https://session-browser.invalid/site-data/clear/")?;
+    if encoded.is_empty() || encoded.contains('/') {
+        return None;
+    }
+    let origin = decode_hex(encoded)?;
+    session_browser_core::permissions::canonical_origin(&origin)
+}
+
+const CLEAR_SITE_STORAGE_SCRIPT: &str = r#"
+(async () => {
+  const tasks = [];
+  try { localStorage.clear(); } catch (_) {}
+  try { sessionStorage.clear(); } catch (_) {}
+
+  try {
+    if (window.caches) {
+      const cacheNames = await caches.keys();
+      tasks.push(...cacheNames.map(name => caches.delete(name)));
+    }
+  } catch (_) {}
+
+  try {
+    if (navigator.serviceWorker) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      tasks.push(...registrations.map(registration => registration.unregister()));
+    }
+  } catch (_) {}
+
+  try {
+    if (indexedDB.databases) {
+      const databases = await indexedDB.databases();
+      tasks.push(...databases.map(database => new Promise(resolve => {
+        if (!database.name) { resolve(false); return; }
+        const request = indexedDB.deleteDatabase(database.name);
+        request.onsuccess = request.onerror = request.onblocked = () => resolve(true);
+      })));
+    }
+  } catch (_) {}
+
+  await Promise.allSettled(tasks);
+  let notice = document.getElementById("__session_browser_site_data_notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "__session_browser_site_data_notice";
+    notice.style.cssText = "position:fixed;z-index:2147483647;bottom:18px;left:50%;transform:translateX(-50%);padding:12px 16px;border:1px solid #66748f;border-radius:10px;background:#171b25;color:#fff;font:13px Segoe UI,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35)";
+    document.documentElement.appendChild(notice);
+  }
+  notice.textContent = "Данные сайта удалены. Перезагрузите страницу для повторного входа.";
+})();
+"#;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DownloadAction {
@@ -693,6 +795,31 @@ mod download_action_tests {
         ] {
             assert!(parse_find_action(invalid).is_none());
         }
+    }
+
+    #[test]
+    fn site_data_action_accepts_only_hex_encoded_canonical_web_origins() {
+        let encoded = "https://example.com".as_bytes().iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            parse_site_data_action(&format!(
+                "https://session-browser.invalid/site-data/clear/{encoded}"
+            )),
+            Some("https://example.com".into())
+        );
+        let invalid = "https://example.com/path".as_bytes().iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert!(parse_site_data_action(&format!(
+            "https://session-browser.invalid/site-data/clear/{invalid}"
+        )).is_none());
+        assert!(parse_site_data_action(
+            "https://session-browser.invalid/site-data/clear/not-hex"
+        ).is_none());
+        assert!(parse_site_data_action(
+            "https://evil.invalid/site-data/clear/68747470733a2f2f6578616d706c652e636f6d"
+        ).is_none());
     }
 
     #[test]

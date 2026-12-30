@@ -580,6 +580,27 @@ impl SessionContext {
         &mut self.persisted_state.settings
     }
 
+    /// Remove persisted site permission rules for the group that owns a tab.
+    pub fn clear_site_permissions(
+        &mut self,
+        tab_id: &str,
+        origin: &str,
+    ) -> Result<usize, Box<dyn Error>> {
+        let group_id = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .map(|group| group.id.clone())
+            .ok_or(WorkspaceError::TabNotFound)?;
+        let session_key = format!("psb_group_{group_id}");
+        let removed = self.persisted_state.permissions.remove_origin(&session_key, origin);
+        if removed > 0 {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
     pub fn permissions(&self) -> &PermissionStore {
         &self.persisted_state.permissions
     }

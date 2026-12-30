@@ -93,6 +93,22 @@ impl PermissionStore {
         self.get(session_key, origin, permission) == Some(PermissionDecision::Allow)
     }
 
+    /// Remove every saved permission decision for one origin in one session.
+    /// Returns the number of permission decisions removed.
+    pub fn remove_origin(&mut self, session_key: &str, origin: &str) -> usize {
+        let Some(origin) = canonical_origin(origin) else {
+            return 0;
+        };
+        let Some(sessions) = self.0.get_mut(session_key) else {
+            return 0;
+        };
+        let removed = sessions.remove(&origin).map_or(0, |rules| rules.len());
+        if sessions.is_empty() {
+            self.0.remove(session_key);
+        }
+        removed
+    }
+
     pub fn retain_valid_sessions(&mut self, valid: &BTreeSet<String>) {
         self.0.retain(|key, _| valid.contains(key));
     }
@@ -171,6 +187,49 @@ mod tests {
             "https://example.com",
             PermissionName::Notifications
         ));
+    }
+
+    #[test]
+    fn remove_origin_clears_all_rules_only_for_the_selected_session() {
+        let mut permissions = PermissionStore::default();
+        for permission in [PermissionName::Notifications, PermissionName::Geolocation] {
+            permissions.set(
+                "psb_group_main",
+                "https://example.com",
+                permission,
+                PermissionDecision::Allow,
+            );
+        }
+        permissions.set(
+            "psb_group_main",
+            "https://other.example",
+            PermissionName::Notifications,
+            PermissionDecision::Deny,
+        );
+        permissions.set(
+            "psb_group_isolated",
+            "https://example.com",
+            PermissionName::Notifications,
+            PermissionDecision::Deny,
+        );
+
+        assert_eq!(permissions.remove_origin("psb_group_main", "https://example.com"), 2);
+        assert_eq!(permissions.get(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications
+        ), None);
+        assert_eq!(permissions.get(
+            "psb_group_main",
+            "https://other.example",
+            PermissionName::Notifications
+        ), Some(PermissionDecision::Deny));
+        assert_eq!(permissions.get(
+            "psb_group_isolated",
+            "https://example.com",
+            PermissionName::Notifications
+        ), Some(PermissionDecision::Deny));
+        assert_eq!(permissions.remove_origin("psb_group_main", "https://example.com/path"), 0);
     }
 
     #[test]

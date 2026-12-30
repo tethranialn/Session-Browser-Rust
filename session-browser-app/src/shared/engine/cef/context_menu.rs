@@ -7,6 +7,7 @@ use crate::shared::{
     ui::toolbar::search_url,
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
+use session_browser_core::permissions::canonical_origin;
 use std::{
     io::{self, Write},
     process::{Command, Stdio},
@@ -16,6 +17,8 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use url::Url;
 
 const MENU_BACK: i32 = 8_100;
 const MENU_FORWARD: i32 = 8_101;
@@ -30,6 +33,7 @@ const MENU_DOWNLOAD_IMAGE: i32 = 8_109;
 const MENU_COPY_PAGE_ADDRESS: i32 = 8_110;
 const MENU_COPY_LINK_ADDRESS: i32 = 8_111;
 const MENU_COPY_IMAGE_ADDRESS: i32 = 8_112;
+const MENU_CLEAR_SITE_DATA: i32 = 8_113;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -108,11 +112,62 @@ fn allowed_group_url(
     validate_navigation(&policy, &target).is_ok()
 }
 
+fn origin_for_page_url(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    canonical_origin(&parsed.origin().ascii_serialization())
+}
+
+fn clear_site_data_confirmation_script(action_url: &str) -> String {
+    const SCRIPT: &str = r#"
+(() => {
+  const id = "__session_browser_clear_site_data";
+  document.getElementById(id)?.remove();
+  const panel = document.createElement("section");
+  panel.id = id;
+  panel.innerHTML = `
+    <style>
+      #__session_browser_clear_site_data {
+        all: initial; position: fixed; inset: 18px 18px auto auto; z-index: 2147483647;
+        width: min(390px, calc(100vw - 56px)); box-sizing: border-box;
+        padding: 18px; border: 1px solid #68748e; border-radius: 14px;
+        background: #171b25; color: #f3f5fa; box-shadow: 0 12px 44px rgba(0,0,0,.45);
+        font: 13px Segoe UI, sans-serif;
+      }
+      #__session_browser_clear_site_data h2 { margin: 0 0 8px; font: 600 16px Segoe UI,sans-serif; }
+      #__session_browser_clear_site_data p { margin: 0 0 12px; color: #bac2d3; line-height: 1.5; font: 12px Segoe UI,sans-serif; }
+      #__session_browser_clear_site_data .buttons { display:flex; justify-content:flex-end; gap:8px; }
+      #__session_browser_clear_site_data button { border:1px solid #596782; border-radius:8px; padding:8px 11px; background:#293247; color:white; cursor:pointer; font:12px Segoe UI,sans-serif; }
+      #__session_browser_clear_site_data button.danger { background:#813c4a; border-color:#a95c6b; }
+    </style>
+    <h2>Очистить данные этого сайта?</h2>
+    <p>Будут удалены cookies, local/session storage, IndexedDB, Cache Storage и регистрации Service Worker для текущего сайта. Также будут удалены сохранённые разрешения этого сайта в текущей группе. Парольные данные менеджера аккаунтов не затрагиваются.</p>
+    <div class="buttons">
+      <button type="button" data-cancel>Отмена</button>
+      <button type="button" class="danger" data-clear>Очистить данные</button>
+    </div>
+  `;
+  document.documentElement.appendChild(panel);
+  panel.querySelector("[data-cancel]").addEventListener("click", () => panel.remove());
+  panel.querySelector("[data-clear]").addEventListener("click", () => {
+    window.location.href = "__ACTION_URL__";
+  });
+})();
+"#;
+    SCRIPT.replace("__ACTION_URL__", action_url)
+}
+
 wrap_context_menu_handler! {
     pub(super) struct SessionContextMenuHandler {
         session_context: Arc<Mutex<Option<SessionContext>>>,
         tab_id: String,
         inner: Arc<Mutex<SessionHandler>>,
+        internal_pages: Arc<Mutex<std::collections::HashSet<String>>>,
     }
 
     impl ContextMenuHandler {
@@ -134,6 +189,7 @@ wrap_context_menu_handler! {
             let print_label = CefString::from("Печать");
             let bookmark_label = CefString::from("Добавить / убрать закладку");
             let download_label = CefString::from("Скачать ссылку");
+            let clear_site_data_label = CefString::from("Очистить данные сайта…");
 
             model.add_item(MENU_BACK, Some(&back_label));
             model.add_item(MENU_FORWARD, Some(&forward_label));
@@ -184,6 +240,13 @@ wrap_context_menu_handler! {
             }
 
             let page_url = CefString::from(&params.page_url()).to_string();
+            if let Some(origin) = origin_for_page_url(&page_url)
+                .filter(|_| allowed_group_url(&self.session_context, &self.tab_id, &page_url))
+            {
+                let _ = origin;
+                model.add_separator();
+                model.add_item(MENU_CLEAR_SITE_DATA, Some(&clear_site_data_label));
+            }
             if allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
                 let copy_page_label = CefString::from("Копировать адрес страницы");
                 model.add_separator();
@@ -262,6 +325,42 @@ wrap_context_menu_handler! {
                         &title,
                     ) {
                         eprintln!("Context-menu bookmark command ignored: {error}");
+                    }
+                    1
+                }
+                MENU_CLEAR_SITE_DATA => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let page_url = CefString::from(&params.page_url()).to_string();
+                    let Some(origin) = origin_for_page_url(&page_url) else {
+                        return 1;
+                    };
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
+                        return 1;
+                    }
+                    let hex_origin = origin
+                        .as_bytes()
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>();
+                    let action_url = format!(
+                        "https://session-browser.invalid/site-data/clear/{hex_origin}"
+                    );
+                    if let Ok(mut pages) = self.internal_pages.lock() {
+                        if pages.len() >= 8 && !pages.contains(&action_url) {
+                            pages.clear();
+                        }
+                        pages.insert(action_url.clone());
+                    }
+                    if let Some(frame) = browser.main_frame() {
+                        let script = clear_site_data_confirmation_script(&action_url);
+                        let script = CefString::from(script.as_str());
+                        let source = CefString::from("https://session-browser.invalid/clear-site-data-confirmation");
+                        frame.execute_java_script(Some(&script), Some(&source), 0);
                     }
                     1
                 }
@@ -429,10 +528,26 @@ mod tests {
             MENU_COPY_PAGE_ADDRESS,
             MENU_COPY_LINK_ADDRESS,
             MENU_COPY_IMAGE_ADDRESS,
+            MENU_CLEAR_SITE_DATA,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
         assert!(ids.iter().all(|id| *id >= 8_100));
+    }
+
+    #[test]
+    fn site_data_action_origin_is_canonical_and_http_only() {
+        assert_eq!(
+            origin_for_page_url("https://example.com/path?q=1"),
+            Some("https://example.com".into())
+        );
+        assert_eq!(
+            origin_for_page_url("http://localhost:3000/settings"),
+            Some("http://localhost:3000".into())
+        );
+        assert_eq!(origin_for_page_url("javascript:alert(1)"), None);
+        assert_eq!(origin_for_page_url("file:///tmp/test"), None);
+        assert_eq!(origin_for_page_url("https://user:pass@example.com/"), None);
     }
 
     #[test]
