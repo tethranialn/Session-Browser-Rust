@@ -36,7 +36,7 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             user_gesture: i32,
@@ -47,6 +47,38 @@ wrap_request_handler! {
             };
 
             let url = CefString::from(&request.url()).to_string();
+
+            if let Some(action) = parse_find_action(&url) {
+                let allowed = frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.is_main() != 0)
+                    && user_gesture != 0;
+                if allowed {
+                    if let Some(browser) = browser {
+                        if let Some(host) = browser.host() {
+                            match action {
+                                FindAction::Close => host.stop_finding(1),
+                                FindAction::Search {
+                                    text,
+                                    forward,
+                                    match_case,
+                                    find_next,
+                                } => {
+                                    let text = CefString::from(text.as_str());
+                                    host.find(
+                                        Some(&text),
+                                        if forward { 1 } else { 0 },
+                                        if match_case { 1 } else { 0 },
+                                        if find_next { 1 } else { 0 },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                // Do not navigate away from the page to execute an in-page find command.
+                return 1;
+            }
 
             if let Some((download_id, action)) = parse_download_action(&url) {
                 let source_is_registered = frame.as_ref().is_some_and(|frame| {
@@ -213,6 +245,52 @@ wrap_request_handler! {
 
 
 const DOWNLOAD_ACTION_PREFIX: &str = "https://session-browser.invalid/downloads/";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum FindAction {
+    Close,
+    Search {
+        text: String,
+        forward: bool,
+        match_case: bool,
+        find_next: bool,
+    },
+}
+
+fn parse_find_action(url: &str) -> Option<FindAction> {
+    let path = url.strip_prefix("https://session-browser.invalid/find/")?;
+    if path == "close" {
+        return Some(FindAction::Close);
+    }
+    let (encoded_text, query) = path.split_once('?')?;
+    let text = decode_query_component(encoded_text)?;
+    if text.trim().is_empty() || text.chars().count() > 1024 {
+        return None;
+    }
+    let values = parse_form_query(query, &["direction", "match", "next"])?;
+    let forward = match values.get("direction")?.as_str() {
+        "next" => true,
+        "previous" => false,
+        _ => return None,
+    };
+    let match_case = match values.get("match")?.as_str() {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let find_next = match values.get("next")?.as_str() {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+
+    Some(FindAction::Search {
+        text,
+        forward,
+        match_case,
+        find_next,
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DownloadAction {
@@ -577,6 +655,43 @@ mod download_action_tests {
             "https://evil.invalid/settings/set/theme/dark",
         ] {
             assert!(parse_settings_action(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn find_actions_validate_page_origin_route_parameters_and_search_text() {
+        assert_eq!(
+            parse_find_action("https://session-browser.invalid/find/hello%20world?direction=next&match=0&next=0"),
+            Some(FindAction::Search {
+                text: "hello world".into(),
+                forward: true,
+                match_case: false,
+                find_next: false,
+            })
+        );
+        assert_eq!(
+            parse_find_action("https://session-browser.invalid/find/caf%C3%A9?direction=previous&match=1&next=1"),
+            Some(FindAction::Search {
+                text: "café".into(),
+                forward: false,
+                match_case: true,
+                find_next: true,
+            })
+        );
+        assert_eq!(
+            parse_find_action("https://session-browser.invalid/find/close"),
+            Some(FindAction::Close)
+        );
+        for invalid in [
+            "https://evil.invalid/find/query?direction=next&match=0&next=0",
+            "https://session-browser.invalid/find/%00?direction=next&match=0&next=0",
+            "https://session-browser.invalid/find/query?direction=sideways&match=0&next=0",
+            "https://session-browser.invalid/find/query?direction=next&match=yes&next=0",
+            "https://session-browser.invalid/find/query?direction=next&match=0&next=no",
+            "https://session-browser.invalid/find/?direction=next&match=0&next=0",
+            "https://session-browser.invalid/find/query?direction=next&match=0",
+        ] {
+            assert!(parse_find_action(invalid).is_none());
         }
     }
 

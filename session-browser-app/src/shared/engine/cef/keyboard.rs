@@ -41,6 +41,7 @@ enum BrowserShortcut {
     ShowBookmarks,
     ShowSettings,
     ShowAccounts,
+    FindInPage,
     OpenDownloadsDirectory,
     ToggleFullscreen,
     OpenDeveloperTools,
@@ -93,6 +94,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         84 if primary && shift => Some(BrowserShortcut::ReopenClosedTab), // Ctrl+Shift+T
         84 if primary => Some(BrowserShortcut::NewTab), // Ctrl+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
+        70 if primary => Some(BrowserShortcut::FindInPage), // F
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
         85 if primary => Some(BrowserShortcut::ViewSource), // Ctrl+U
@@ -106,6 +108,114 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         74 if primary && shift => Some(BrowserShortcut::OpenDownloadsDirectory), // Shift+J
         74 if primary => Some(BrowserShortcut::ShowDownloads), // J
         _ => None,
+    }
+}
+
+const FIND_BAR_SCRIPT: &str = r#"
+(() => {
+  const id = "__session_browser_find_bar";
+  let bar = document.getElementById(id);
+  if (bar) {
+    bar.hidden = false;
+    const existing = bar.querySelector("input");
+    existing.focus();
+    existing.select();
+    return;
+  }
+
+  bar = document.createElement("section");
+  bar.id = id;
+  bar.setAttribute("role", "search");
+  bar.innerHTML = `
+    <style>
+      #__session_browser_find_bar {
+        all: initial; position: fixed; top: 14px; right: 18px; z-index: 2147483647;
+        display: flex; align-items: center; gap: 6px; padding: 9px;
+        border: 1px solid #59647a; border-radius: 11px;
+        background: #171b25; color: #f3f5fa;
+        box-shadow: 0 8px 36px rgba(0,0,0,.4);
+        font: 13px Segoe UI, sans-serif;
+      }
+      #__session_browser_find_bar[hidden] { display: none; }
+      #__session_browser_find_bar input[type="search"] {
+        box-sizing: border-box; width: min(320px, 42vw); min-width: 130px;
+        padding: 8px 10px; border: 1px solid #515c72; border-radius: 7px;
+        outline: none; background: #0e1118; color: #fff; font: inherit;
+      }
+      #__session_browser_find_bar button {
+        border: 1px solid #515c72; border-radius: 7px; padding: 7px 10px;
+        background: #293247; color: #fff; cursor: pointer; font: inherit;
+      }
+      #__session_browser_find_bar button:hover { background: #394866; }
+      #__session_browser_find_bar label {
+        display: flex; align-items: center; gap: 4px; white-space: nowrap;
+        color: #d3d8e4; font: 12px Segoe UI, sans-serif;
+      }
+    </style>
+    <input type="search" aria-label="Найти на странице" placeholder="Найти на странице…">
+    <label><input type="checkbox"> Aa</label>
+    <button type="button" data-direction="previous" title="Предыдущее совпадение">↑</button>
+    <button type="button" data-direction="next" title="Следующее совпадение">↓</button>
+    <button type="button" data-close title="Закрыть поиск">×</button>
+  `;
+  document.documentElement.appendChild(bar);
+
+  const input = bar.querySelector('input[type="search"]');
+  const matchCase = bar.querySelector('input[type="checkbox"]');
+  let lastQuery = "";
+  let lastCase = false;
+
+  const send = (direction) => {
+    const query = input.value.trim();
+    if (!query) return;
+    const next = query === lastQuery && matchCase.checked === lastCase;
+    lastQuery = query;
+    lastCase = matchCase.checked;
+    window.location.href =
+      "https://session-browser.invalid/find/" + encodeURIComponent(query) +
+      "?direction=" + direction +
+      "&match=" + (matchCase.checked ? "1" : "0") +
+      "&next=" + (next ? "1" : "0");
+  };
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      send(event.shiftKey ? "previous" : "next");
+    }
+  });
+  bar.querySelectorAll("button[data-direction]").forEach((button) => {
+    button.addEventListener("click", () => send(button.dataset.direction));
+  });
+  const close = () => {
+    bar.remove();
+    window.location.href = "https://session-browser.invalid/find/close";
+  };
+  bar.querySelector("[data-close]").addEventListener("click", close);
+  input.focus();
+})();
+"#;
+
+const FIND_BAR_CLOSE_SCRIPT: &str = r#"
+(() => document.getElementById("__session_browser_find_bar")?.remove())();
+"#;
+
+fn show_find_bar(browser: &mut Browser) {
+    if let Some(frame) = browser.main_frame() {
+        let script = CefString::from(FIND_BAR_SCRIPT);
+        let source = CefString::from("https://session-browser.invalid/find-bar");
+        frame.execute_java_script(Some(&script), Some(&source), 0);
+    }
+}
+
+fn close_find_bar(browser: &mut Browser) {
+    if let Some(frame) = browser.main_frame() {
+        let script = CefString::from(FIND_BAR_CLOSE_SCRIPT);
+        let source = CefString::from("https://session-browser.invalid/find-bar-close");
+        frame.execute_java_script(Some(&script), Some(&source), 0);
+    }
+    if let Some(host) = browser.host() {
+        host.stop_finding(1);
     }
 }
 
@@ -311,7 +421,10 @@ wrap_input_handler! {
                         host.runtime_style(),
                     );
                 }
-                BrowserShortcut::StopLoading => browser.stop_load(),
+                BrowserShortcut::StopLoading => {
+                    close_find_bar(browser);
+                    browser.stop_load();
+                },
                 BrowserShortcut::CloseWindow => {
                     if let Some(host) = browser.host() {
                         host.close_browser(0);
@@ -419,6 +532,7 @@ wrap_input_handler! {
                     };
                     load_internal_page(browser, &self.internal_pages, accounts_url);
                 }
+                BrowserShortcut::FindInPage => show_find_bar(browser),
                 BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
@@ -510,6 +624,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(48, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::ZoomReset)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(70, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::FindInPage)
         );
         assert_eq!(
             classify_shortcut(&key_event(80, MODIFIER_PRIMARY)),
