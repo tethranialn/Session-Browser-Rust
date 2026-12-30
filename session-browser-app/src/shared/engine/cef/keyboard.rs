@@ -1,6 +1,6 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
 use crate::shared::{
-    application::open_new_browser_window,
+    application::{open_new_browser_window, reopen_closed_browser_tab},
     engine::cef::SessionHandler,
     sessions::SessionContext,
     ui::resources,
@@ -43,6 +43,7 @@ enum BrowserShortcut {
     ViewSource,
     NewWindow,
     NewPrivateWindow,
+    ReopenClosedTab,
     StopLoading,
     CloseWindow,
     CloseAllWindows,
@@ -82,6 +83,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         97..=105 if primary => Some(BrowserShortcut::FocusBrowserWindow((key - 96) as u8)), // Ctrl+numpad 1..9
         87 if primary && shift => Some(BrowserShortcut::CloseAllWindows), // Ctrl+Shift+W
         87 if primary => Some(BrowserShortcut::CloseWindow), // Ctrl+W
+        84 if primary && shift => Some(BrowserShortcut::ReopenClosedTab), // Ctrl+Shift+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
@@ -259,6 +261,16 @@ wrap_input_handler! {
                         &self.tab_id,
                         host.runtime_style(),
                         anonymous,
+                    );
+                }
+                BrowserShortcut::ReopenClosedTab => {
+                    let Some(host) = browser.host() else {
+                        return 1;
+                    };
+                    reopen_closed_browser_tab(
+                        self.session_context.clone(),
+                        self.inner.clone(),
+                        host.runtime_style(),
                     );
                 }
                 BrowserShortcut::StopLoading => browser.stop_load(),
@@ -457,6 +469,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(78, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::NewWindow)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(84, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ReopenClosedTab)
         );
         assert_eq!(
             classify_shortcut(&key_event(78, MODIFIER_PRIMARY | MODIFIER_SHIFT)),

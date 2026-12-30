@@ -458,6 +458,98 @@ pub(super) fn open_new_browser_window_at_url(
     }
 }
 
+/// Reopen the last regular tab closed in this browser process.
+pub(super) fn reopen_closed_browser_tab(
+    session_context: Arc<Mutex<Option<SessionContext>>>,
+    handler: Arc<Mutex<SessionHandler>>,
+    runtime_style: RuntimeStyle,
+) {
+    let (tab_id, navigation_policy, mut request_context, start_page_url, url_to_load) = {
+        let Ok(mut context_guard) = session_context.lock() else {
+            eprintln!("Cannot reopen a tab: session state is locked");
+            return;
+        };
+        let Some(context) = context_guard.as_mut() else {
+            eprintln!("Cannot reopen a tab: session state is unavailable");
+            return;
+        };
+        let tab_id = match context.reopen_last_closed_tab() {
+            Ok(Some(tab_id)) => tab_id,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Cannot restore the last closed tab: {error}");
+                return;
+            }
+        };
+        let navigation_policy = match context.navigation_policy(&tab_id) {
+            Ok(policy) => policy,
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot restore tab navigation policy: {error:?}");
+                return;
+            }
+        };
+        let request_context = match context.context_for_tab(&tab_id) {
+            Ok(request_context) => request_context.clone(),
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot restore tab profile: {error}");
+                return;
+            }
+        };
+        let start_page_url = resources::start_page_url(context.library(), true);
+        let url_to_load = context
+            .tab_url(&tab_id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| start_page_url.clone());
+        (tab_id, navigation_policy, request_context, start_page_url, url_to_load)
+    };
+
+    let url = CefString::from(url_to_load.as_str());
+    let settings = BrowserSettings::default();
+    let mut client = SessionBrowserClient::new(
+        handler,
+        navigation_policy,
+        tab_id.clone(),
+        start_page_url,
+        session_context.clone(),
+        Arc::new(Mutex::new(std::collections::HashSet::new())),
+    );
+    let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
+    let Some(browser_view) = browser_view_create(
+        Some(&mut client),
+        Some(&url),
+        Some(&settings),
+        None,
+        Some(&mut request_context),
+        Some(&mut browser_view_delegate),
+    ) else {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        eprintln!("CEF failed to recreate the closed tab");
+        return;
+    };
+
+    let mut window_delegate = SessionWindowDelegate::new(
+        RefCell::new(Some(browser_view)),
+        runtime_style,
+        ShowState::NORMAL,
+        Some(session_context.clone()),
+        Some(tab_id.clone()),
+    );
+    if window_create_top_level(Some(&mut window_delegate)).is_none() {
+        if let Ok(mut context_guard) = session_context.lock() {
+            if let Some(context) = context_guard.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        eprintln!("CEF failed to create the restored tab window");
+    }
+}
+
 impl SessionBrowserProcessHandler {
     fn client_for_tab(&self, tab_id: &str, start_page_url: &str) -> Option<Client> {
         let session_context = self.session_context.lock().ok()?;

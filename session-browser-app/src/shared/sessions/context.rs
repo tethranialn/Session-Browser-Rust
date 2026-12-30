@@ -22,8 +22,17 @@ use std::{
 
 use crate::shared::storage::{application_data_dir, ApplicationStateStore};
 
+#[derive(Clone, Debug)]
+struct ClosedTabRecord {
+    group_id: String,
+    tab_id: String,
+    url: Option<String>,
+    title: String,
+}
+
 pub struct SessionContext {
     workspace: BrowserWorkspace,
+    recently_closed_tabs: Vec<ClosedTabRecord>,
     profiles_root: PathBuf,
     contexts: HashMap<String, RequestContext>,
     state_store: ApplicationStateStore,
@@ -96,6 +105,7 @@ impl SessionContext {
 
         Ok(Self {
             workspace,
+            recently_closed_tabs: Vec::new(),
             profiles_root,
             contexts: HashMap::new(),
             state_store,
@@ -352,9 +362,30 @@ impl SessionContext {
 
     /// Close a tab and release our CEF context reference if no tab uses its partition.
     /// Persistent profile directories remain; anonymous profiles never touch disk.
+    /// Close a tab, retaining a bounded in-memory entry for Ctrl+Shift+T.
+    /// Anonymous tabs are never added to the reopen stack.
     pub fn close_tab(&mut self, tab_id: &str) -> Result<(), Box<dyn Error>> {
+        let group_id = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .map(|group| group.id.clone())
+            .ok_or(WorkspaceError::TabNotFound)?;
         let profile = self.workspace.profile_for_tab(tab_id)?;
-        self.workspace.close_tab(tab_id)?;
+        let removed = self.workspace.close_tab(tab_id)?;
+
+        if !removed.identity.anonymous {
+            self.recently_closed_tabs.push(ClosedTabRecord {
+                group_id,
+                tab_id: removed.identity.id,
+                url: removed.url,
+                title: removed.title,
+            });
+            if self.recently_closed_tabs.len() > 25 {
+                self.recently_closed_tabs.remove(0);
+            }
+        }
 
         let still_used = self.workspace.groups().iter().any(|group| {
             group.tabs.iter().any(|tab| {
@@ -367,6 +398,32 @@ impl SessionContext {
             self.contexts.remove(&profile.partition_name);
         }
         self.save()
+    }
+
+    /// Restore the most recently closed regular tab, reusing its stable profile ID.
+    /// The stack is deliberately in memory only, and therefore never restores after
+    /// the browser process exits.
+    pub fn reopen_last_closed_tab(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        while let Some(closed) = self.recently_closed_tabs.pop() {
+            if self.workspace.group(&closed.group_id).is_none()
+                || self.workspace.tab(&closed.tab_id).is_some()
+            {
+                continue;
+            }
+
+            self.workspace
+                .create_tab(&closed.group_id, closed.tab_id.clone(), false)?;
+            self.workspace.update_tab_navigation(
+                &closed.tab_id,
+                closed.url,
+                closed.title,
+            )?;
+            self.workspace.select_tab(&closed.tab_id)?;
+            self.save()?;
+            return Ok(Some(closed.tab_id));
+        }
+
+        Ok(None)
     }
 
     /// Unknown tabs are treated as anonymous to avoid persisting orphaned data.
