@@ -2,7 +2,7 @@
 //! scrypt-derived AES-256-GCM ciphertext; credentials are exposed only after
 //! an explicit unlock and metadata listings never include password values.
 use aes_gcm::{
-    aead::Aead,
+    aead::{Aead, Payload},
     Aes256Gcm,
     KeyInit,
     Nonce,
@@ -257,7 +257,10 @@ impl PasswordVault {
         authenticated_ciphertext.extend_from_slice(&tag);
         let plaintext = cipher.decrypt(
             Nonce::from_slice(&nonce),
-            authenticated_ciphertext.as_ref(),
+            Payload {
+                msg: authenticated_ciphertext.as_ref(),
+                aad: AAD,
+            },
         );
         key.zeroize();
         let mut plaintext = plaintext
@@ -293,7 +296,13 @@ impl PasswordVault {
         let cipher = Aes256Gcm::new_from_slice(&self.key)
             .map_err(|_| PasswordVaultError::CryptoFailure)?;
         let encrypted = cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext.as_ref())
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext.as_ref(),
+                    aad: AAD,
+                },
+            )
             .map_err(|_| PasswordVaultError::CryptoFailure)?;
         plaintext.zeroize();
 

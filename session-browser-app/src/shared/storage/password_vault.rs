@@ -1,6 +1,6 @@
 //! Encrypted, separately persisted password vault with idle auto-lock.
 use session_browser_core::data::{
-    ImportedCredential, PasswordVault, PasswordVaultEntrySummary, PasswordVaultEnvelope,
+    PasswordVault, PasswordVaultEntrySummary, PasswordVaultEnvelope,
     PasswordVaultError, PasswordVaultPassword, VaultImportReport, MAX_PASSWORD_VAULT_BYTES,
 };
 use std::{
