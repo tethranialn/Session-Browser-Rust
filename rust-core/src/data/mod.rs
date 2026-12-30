@@ -4,6 +4,7 @@ pub mod backup;
 pub mod bookmarks;
 pub mod downloads;
 pub mod history;
+pub mod password_vault;
 pub mod library;
 mod validation;
 
@@ -15,4 +16,8 @@ pub use backup::{
 pub use bookmarks::{Bookmark, BookmarkStore};
 pub use downloads::{DownloadRecord, DownloadStatus, DownloadStore};
 pub use history::{HistoryEntry, HistoryStore};
+pub use password_vault::{
+    ImportedCredential, PasswordVault, PasswordVaultEntrySummary, PasswordVaultEnvelope,
+    PasswordVaultError, PasswordVaultPassword, VaultImportReport,
+};
 pub use library::{BrowserLibrary, LibraryError, LibrarySuggestion};
