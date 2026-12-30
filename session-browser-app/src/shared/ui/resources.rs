@@ -162,12 +162,23 @@ fn encode_library_action_url(action: &str, value: &[u8]) -> Option<String> {
 }
 
 fn downloads_page_html(downloads: &[DownloadRecord], show_downloads: bool) -> String {
-    let rows = if !show_downloads {
-        "<p class=\"empty\">Загрузки скрыты в анонимной вкладке.</p>".to_owned()
-    } else if downloads.is_empty() {
-        "<p class=\"empty\">Загрузок пока нет.</p>".to_owned()
+    let (controls, rows) = if !show_downloads {
+        (
+            "",
+            "<p class=\"empty\">Загрузки скрыты в анонимной вкладке.</p>".to_owned(),
+        )
     } else {
-        downloads.iter().rev().take(100).map(render_download).collect::<String>()
+        let controls = if downloads.iter().any(|record| record.status != DownloadStatus::InProgress) {
+            r#"<nav class="actions"><a href="https://session-browser.invalid/downloads/clear/finished">Убрать завершённые из списка</a></nav>"#
+        } else {
+            ""
+        };
+        let rows = if downloads.is_empty() {
+            "<p class=\"empty\">Загрузок пока нет.</p>".to_owned()
+        } else {
+            downloads.iter().rev().take(100).map(render_download).collect::<String>()
+        };
+        (controls, rows)
     };
 
     format!(r#"<!doctype html>
@@ -187,7 +198,7 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .meta {{ display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; color: #a7adbf; font-size: 13px; }}
 .status {{ color: #b7c5ff; }}
 progress {{ width: 100%; height: 7px; margin-top: 12px; }}
-.actions {{ display: flex; gap: 16px; margin-top: 14px; }}
+.actions {{ display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }}
 .actions a {{ color: #aebcff; font-size: 13px; text-decoration: none; }}
 .actions a:hover {{ text-decoration: underline; }}
 .empty {{ padding: 24px; color: #b8bdcb; background: #1b1f2a; border-radius: 12px; }}
@@ -196,6 +207,7 @@ progress {{ width: 100%; height: 7px; margin-top: 12px; }}
 <body>
 <h1>Загрузки</h1>
 <p class="subtitle">Файлы сохраняются в отдельной папке профиля Session Browser.</p>
+{controls}
 {rows}
 </body>
 </html>"#)
@@ -219,13 +231,15 @@ fn render_download(record: &DownloadRecord) -> String {
     } else {
         String::new()
     };
-    let actions = if record.status == DownloadStatus::Completed {
-        let id = escape_html(&record.id);
-        format!(
-            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/open/{id}\">Открыть файл</a><a href=\"https://session-browser.invalid/downloads/reveal/{id}\">Показать в папке</a></div>"
-        )
-    } else {
-        String::new()
+    let id = escape_html(&record.id);
+    let actions = match record.status {
+        DownloadStatus::Completed => format!(
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/open/{id}\">Открыть файл</a><a href=\"https://session-browser.invalid/downloads/reveal/{id}\">Показать в папке</a><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
+        ),
+        DownloadStatus::Failed | DownloadStatus::Cancelled => format!(
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
+        ),
+        DownloadStatus::InProgress => String::new(),
     };
 
     format!(
@@ -462,6 +476,33 @@ mod tests {
         assert!(html.contains("&lt;unsafe&gt;"));
         assert!(html.contains("a=1&amp;b=2"));
         assert!(html.contains("Work &amp; home"));
+    }
+
+    #[test]
+    fn downloads_page_offers_safe_record_cleanup_without_file_deletion_links() {
+        let downloads = vec![
+            DownloadRecord {
+                id: "download_done".into(),
+                url: "https://example.com/done.zip".into(),
+                file_name: "done.zip".into(),
+                received_bytes: 100,
+                total_bytes: Some(100),
+                status: DownloadStatus::Completed,
+            },
+            DownloadRecord {
+                id: "download_active".into(),
+                url: "https://example.com/active.zip".into(),
+                file_name: "active.zip".into(),
+                received_bytes: 10,
+                total_bytes: Some(100),
+                status: DownloadStatus::InProgress,
+            },
+        ];
+        let html = downloads_page_html(&downloads, true);
+        assert!(html.contains("downloads/clear/finished"));
+        assert!(html.contains("downloads/remove/download_done"));
+        assert!(!html.contains("downloads/remove/download_active"));
+        assert!(!html.contains("delete-file"));
     }
 
     #[test]

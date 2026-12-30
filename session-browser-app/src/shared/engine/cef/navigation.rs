@@ -301,6 +301,14 @@ mod download_action_tests {
             parse_library_action("https://session-browser.invalid/history/remove/68747470733a2f2f6578616d706c652e636f6d"),
             Some(LibraryAction::RemoveHistory("https://example.com".into()))
         );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/downloads/remove/download_123"),
+            Some(LibraryAction::RemoveDownload("download_123".into()))
+        );
+        assert_eq!(
+            parse_library_action("https://session-browser.invalid/downloads/clear/finished"),
+            Some(LibraryAction::ClearFinishedDownloads)
+        );
         for invalid in [
             "https://session-browser.invalid/history/clear/yesterday",
             "https://session-browser.invalid/history/remove/xyz",
@@ -339,6 +347,8 @@ enum LibraryAction {
     RemoveHistory(String),
     ClearHistory(HistoryClearScope),
     RemoveBookmark(String),
+    RemoveDownload(String),
+    ClearFinishedDownloads,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -397,6 +407,18 @@ fn parse_library_action(url: &str) -> Option<LibraryAction> {
                 return None;
             }
             Some(LibraryAction::RemoveBookmark(value.to_owned()))
+        }
+        ("downloads", "remove") => {
+            if !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            {
+                return None;
+            }
+            Some(LibraryAction::RemoveDownload(value.to_owned()))
+        }
+        ("downloads", "clear") if value == "finished" => {
+            Some(LibraryAction::ClearFinishedDownloads)
         }
         _ => None,
     }
@@ -486,6 +508,32 @@ fn apply_library_action(
             context.remove_bookmark(&id)?;
             Ok(resources::bookmarks_page_url(
                 context.library().bookmarks.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::RemoveDownload(id) => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile downloads",
+                ).into());
+            }
+            context.remove_download_record(&id)?;
+            Ok(resources::downloads_page_url(
+                context.library().downloads.as_slice(),
+                true,
+            ))
+        }
+        LibraryAction::ClearFinishedDownloads => {
+            if context.is_anonymous_tab(tab_id) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "anonymous tabs cannot modify regular-profile downloads",
+                ).into());
+            }
+            context.clear_finished_downloads()?;
+            Ok(resources::downloads_page_url(
+                context.library().downloads.as_slice(),
                 true,
             ))
         }
