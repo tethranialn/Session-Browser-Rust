@@ -1,6 +1,6 @@
 use cef::*;
 use session_browser_core::permissions::{
-    canonical_origin, PermissionDecision, PermissionName,
+    canonical_origin, PermissionDecision, PermissionDefault, PermissionName,
 };
 use std::sync::{Arc, Mutex};
 
@@ -94,8 +94,12 @@ impl SessionPermissionHandler {
             return false;
         }
         required.iter().all(|permission| {
-            context.site_permission(&self.tab_id, &origin, *permission)
-                == Some(PermissionDecision::Allow)
+            match context.site_permission(&self.tab_id, &origin, *permission) {
+                Some(PermissionDecision::Allow) => true,
+                Some(PermissionDecision::Deny) => false,
+                None => context.permission_default(&self.tab_id, *permission)
+                    == PermissionDefault::Allow,
+            }
         })
     }
 

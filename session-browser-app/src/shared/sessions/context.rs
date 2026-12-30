@@ -8,7 +8,7 @@ use session_browser_core::{
     core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
     library::BrowserLibrary,
     navigation::GroupNavigationPolicy,
-    permissions::{PermissionDecision, PermissionName, PermissionStore, canonical_origin},
+    permissions::{PermissionDecision, PermissionDefault, PermissionName, PermissionStore, canonical_origin},
     workspace::{BrowserWorkspace, WorkspaceError},
 };
 use std::{
@@ -739,6 +739,30 @@ impl SessionContext {
         self.save()
     }
 
+    /// Set a browser-wide permission fallback. Ask restores the safe default.
+    pub fn set_permission_default(
+        &mut self,
+        permission: PermissionName,
+        value: PermissionDefault,
+    ) -> Result<(), Box<dyn Error>> {
+        self.persisted_state
+            .settings
+            .set_permission_default(permission, value);
+        self.save()
+    }
+
+    /// Set one group's permission fallback without altering site-specific rules.
+    pub fn set_group_permission_default(
+        &mut self,
+        group_id: &str,
+        permission: PermissionName,
+        value: PermissionDefault,
+    ) -> Result<(), Box<dyn Error>> {
+        self.workspace
+            .set_group_permission_default(group_id, permission, value)?;
+        self.save()
+    }
+
     /// Remove persisted site permission rules for the group that owns a tab.
     pub fn clear_site_permissions(
         &mut self,
@@ -781,6 +805,23 @@ impl SessionContext {
             GroupKind::NormalBrowser => format!("psb_{}", group.id),
             GroupKind::Isolated => format!("psb_{tab_id}"),
         })
+    }
+
+    /// Resolve the inherited policy for a permission: site, then group, then browser.
+    /// Ask is returned only when neither scope contains an explicit fallback.
+    pub fn permission_default(
+        &self,
+        tab_id: &str,
+        permission: PermissionName,
+    ) -> PermissionDefault {
+        let group = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id));
+        group
+            .and_then(|group| group.permission_defaults.get(&permission).copied())
+            .unwrap_or_else(|| self.persisted_state.settings.permission_default(permission))
     }
 
     /// Read one explicit permission decision. Missing decisions are denied by CEF.

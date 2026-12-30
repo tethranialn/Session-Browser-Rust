@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use crate::permissions::{PermissionDefault, PermissionName};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +70,9 @@ pub struct BrowserSettings {
     /// Per-origin zoom overrides; the global zoom remains the fallback.
     #[serde(default)]
     pub site_zoom: BTreeMap<String, f32>,
+    /// Browser-wide fallback policy for site permission prompts.
+    #[serde(default)]
+    pub permission_defaults: BTreeMap<PermissionName, PermissionDefault>,
     pub language: String,
     pub accent_color: String,
     pub search_provider: SearchProvider,
@@ -103,6 +107,7 @@ impl Default for BrowserSettings {
             theme: Theme::Dark,
             zoom: 1.0,
             site_zoom: BTreeMap::new(),
+            permission_defaults: BTreeMap::new(),
             language: "ru".into(),
             accent_color: "#8999f7".into(),
             search_provider: SearchProvider::Google,
@@ -134,6 +139,27 @@ impl Default for BrowserSettings {
 }
 
 impl BrowserSettings {
+    /// Resolve the browser-wide permission fallback. Missing entries mean Ask.
+    pub fn permission_default(&self, permission: PermissionName) -> PermissionDefault {
+        self.permission_defaults
+            .get(&permission)
+            .copied()
+            .unwrap_or(PermissionDefault::Ask)
+    }
+
+    /// Set a browser-wide permission fallback. Ask removes the explicit override.
+    pub fn set_permission_default(
+        &mut self,
+        permission: PermissionName,
+        value: PermissionDefault,
+    ) {
+        if value == PermissionDefault::Ask {
+            self.permission_defaults.remove(&permission);
+        } else {
+            self.permission_defaults.insert(permission, value);
+        }
+    }
+
     /// Resolve the effective zoom for an HTTP(S) page URL.
     pub fn zoom_for_url(&self, url: &str) -> f32 {
         canonical_zoom_origin(url)
@@ -180,6 +206,8 @@ impl BrowserSettings {
         while self.site_zoom.len() > 256 {
             self.site_zoom.pop_first();
         }
+        self.permission_defaults
+            .retain(|_, value| *value != PermissionDefault::Ask);
         if !self.split_ratio.is_finite() {
             self.split_ratio = 0.5;
         }

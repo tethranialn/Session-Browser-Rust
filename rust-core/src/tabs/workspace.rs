@@ -10,6 +10,7 @@ use crate::{
         snapshot::{WorkspaceSnapshot, PREVIOUS_WORKSPACE_SNAPSHOT_VERSION, WORKSPACE_SNAPSHOT_VERSION},
         tab::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
     },
+    permissions::{PermissionDefault, PermissionName},
     IdentityError, ProfileIdentity,
 };
 use std::{
@@ -140,6 +141,7 @@ impl BrowserWorkspace {
             name,
             color: None,
             domain,
+            permission_defaults: Default::default(),
             tabs: Vec::new(),
         });
         Ok(())
@@ -364,6 +366,38 @@ impl BrowserWorkspace {
         self.groups.iter().find(|group| group.id == group_id)
     }
 
+    /// Read one group-level permission fallback. Ask is represented by absence.
+    pub fn group_permission_default(
+        &self,
+        group_id: &str,
+        permission: PermissionName,
+    ) -> Option<PermissionDefault> {
+        self.group(group_id)?
+            .permission_defaults
+            .get(&permission)
+            .copied()
+    }
+
+    /// Set or clear one group-level permission fallback.
+    pub fn set_group_permission_default(
+        &mut self,
+        group_id: &str,
+        permission: PermissionName,
+        value: PermissionDefault,
+    ) -> Result<(), WorkspaceError> {
+        let group = self
+            .groups
+            .iter_mut()
+            .find(|group| group.id == group_id)
+            .ok_or(WorkspaceError::GroupNotFound)?;
+        if value == PermissionDefault::Ask {
+            group.permission_defaults.remove(&permission);
+        } else {
+            group.permission_defaults.insert(permission, value);
+        }
+        Ok(())
+    }
+
     /// Read all groups in their current display order.
     pub fn groups(&self) -> &[WorkspaceGroup] {
         &self.groups
@@ -456,6 +490,7 @@ impl BrowserWorkspace {
                     name: group.name.clone(),
                     color: group.color.clone(),
                     domain: group.domain.clone(),
+                    permission_defaults: group.permission_defaults.clone(),
                     tabs: group
                         .tabs
                         .iter()
@@ -490,7 +525,18 @@ impl BrowserWorkspace {
             let group_id = group.id;
             let name = group.name;
             let color = group.color;
+            let permission_defaults = group.permission_defaults;
             workspace.create_group(group_id.clone(), group.kind, group.domain)?;
+            if let Some(restored_group) = workspace
+                .groups
+                .iter_mut()
+                .find(|candidate| candidate.id == group_id)
+            {
+                restored_group.permission_defaults = permission_defaults
+                    .into_iter()
+                    .filter(|(_, value)| *value != PermissionDefault::Ask)
+                    .collect();
+            }
             if !name.trim().is_empty() {
                 workspace.rename_group(&group_id, &name)?;
             }
@@ -595,6 +641,44 @@ mod tests {
         let migrated = BrowserWorkspace::restore_snapshot(legacy).unwrap();
         assert_eq!(migrated.group("group_main").unwrap().name, "Основная");
         assert_eq!(migrated.group("group_main").unwrap().color, None);
+    }
+
+    #[test]
+    fn group_permission_defaults_survive_snapshot_restore_and_ask_clears_override() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        workspace
+            .set_group_permission_default(
+                "group_main",
+                PermissionName::Notifications,
+                PermissionDefault::Allow,
+            )
+            .unwrap();
+        assert_eq!(
+            workspace.group_permission_default("group_main", PermissionName::Notifications),
+            Some(PermissionDefault::Allow)
+        );
+
+        let snapshot = workspace.snapshot_for_persistence();
+        let restored = BrowserWorkspace::restore_snapshot(snapshot).unwrap();
+        assert_eq!(
+            restored.group_permission_default("group_main", PermissionName::Notifications),
+            Some(PermissionDefault::Allow)
+        );
+
+        workspace
+            .set_group_permission_default(
+                "group_main",
+                PermissionName::Notifications,
+                PermissionDefault::Ask,
+            )
+            .unwrap();
+        assert_eq!(
+            workspace.group_permission_default("group_main", PermissionName::Notifications),
+            None
+        );
     }
 
     #[test]

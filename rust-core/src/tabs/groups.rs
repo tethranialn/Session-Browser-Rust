@@ -1,6 +1,8 @@
 //! Session group domain types and snapshots.
 use super::tab::{TabRef, WorkspaceTab, WorkspaceTabSnapshot};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use crate::permissions::{PermissionDefault, PermissionName};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +26,7 @@ pub struct WorkspaceGroup {
     pub name: String,
     pub color: Option<String>,
     pub domain: Option<String>,
+    pub permission_defaults: BTreeMap<PermissionName, PermissionDefault>,
     pub tabs: Vec<WorkspaceTab>,
 }
 
@@ -38,5 +41,7 @@ pub struct WorkspaceGroupSnapshot {
     #[serde(default)]
     pub color: Option<String>,
     pub domain: Option<String>,
+    #[serde(default)]
+    pub permission_defaults: BTreeMap<PermissionName, PermissionDefault>,
     pub tabs: Vec<WorkspaceTabSnapshot>,
 }

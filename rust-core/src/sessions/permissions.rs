@@ -125,6 +125,45 @@ pub enum PermissionDecision {
     Deny,
 }
 
+/// Inherited permission policy for the browser or a workspace group.
+/// Missing values mean Ask; the CEF adapter maps Ask to deny until the user
+/// has made an explicit site decision.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionDefault {
+    #[default]
+    Ask,
+    Allow,
+    Deny,
+}
+
+impl PermissionDefault {
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "Спрашивать (по умолчанию запрещать)",
+            Self::Allow => "Разрешать",
+            Self::Deny => "Запрещать",
+        }
+    }
+
+    pub fn from_slug(value: &str) -> Option<Self> {
+        match value {
+            "ask" => Some(Self::Ask),
+            "allow" => Some(Self::Allow),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+}
+
 pub type OriginRules = BTreeMap<PermissionName, PermissionDecision>;
 pub type SessionRules = BTreeMap<String, OriginRules>;
 
