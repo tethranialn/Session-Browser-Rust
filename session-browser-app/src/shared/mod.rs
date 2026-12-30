@@ -5,6 +5,23 @@ use cef::*;
 use crate::shared::storage::{application_data_dir, ApplicationStateStore};
 
 #[cfg(target_os = "windows")]
+fn start_update_check_if_enabled() {
+    if !should_check_updates_on_start() {
+        return;
+    }
+
+    // The updater performs blocking HTTP requests and can show a native
+    // consent dialog. Keep all of that off CEF's UI thread so the browser
+    // window can be created and painted while the update check runs.
+    if let Err(error) = std::thread::Builder::new()
+        .name("session-browser-updates".to_owned())
+        .spawn(features::updates::check_for_updates)
+    {
+        eprintln!("Could not start the background update check: {error}");
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn should_check_updates_on_start() -> bool {
     let result = (|| {
         let path = application_data_dir()?.join("state.json");
@@ -57,10 +74,6 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     let ret = execute_process(Some(main_args), None, sandbox_info);
 
     if is_browser_process {
-        #[cfg(target_os = "windows")]
-        if should_check_updates_on_start() {
-            features::updates::check_for_updates();
-        }
         assert_eq!(ret, -1, "cannot execute browser process");
     } else {
         let process_type = CefString::from(&cmd_line.switch_value(Some(&switch)));
@@ -85,6 +98,9 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         ),
         1
     );
+
+    #[cfg(target_os = "windows")]
+    start_update_check_if_enabled();
 
     #[cfg(target_os = "macos")]
     let _delegate = crate::mac::setup_session_app_delegate();
