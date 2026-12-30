@@ -1648,7 +1648,9 @@ fn parse_password_candidate_action(url: &str) -> Option<(String, bool)> {
     let (token, action) = path.split_once('/')?;
     if token.len() != 48
         || !token.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        || action.contains(['/', '?', '#'])
+        || action.contains('/')
+        || action.contains('?')
+        || action.contains('#')
     {
         return None;
     }
@@ -1770,7 +1772,7 @@ fn parse_submitted_login_form(body: &str) -> Option<(String, zeroize::Zeroizing<
     for pair in body.split('&') {
         let (raw_key, raw_value) = pair.split_once('=')?;
         let key = decode_vault_form_component(raw_key, 128, false)?;
-        let key = key.to_ascii_lowercase().replace(['_', '-'], "");
+        let key = key.to_ascii_lowercase().replace('_', "").replace('-', "");
         let is_username = matches!(
             key.as_str(),
             "username" | "user" | "login" | "email" | "emailaddress" | "identifier"
