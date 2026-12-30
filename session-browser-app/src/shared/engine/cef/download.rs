@@ -18,6 +18,14 @@ use std::{
 };
 
 const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DownloadControlAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
 const PROGRESS_SAVE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -109,7 +117,7 @@ wrap_download_handler! {
             &self,
             _browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else {
                 return;
@@ -123,12 +131,14 @@ wrap_download_handler! {
                 DownloadStatus::Completed
             } else if item.is_canceled() != 0 {
                 DownloadStatus::Cancelled
+            } else if item.is_paused() != 0 {
+                DownloadStatus::Paused
             } else if item.is_in_progress() != 0 {
                 DownloadStatus::InProgress
             } else {
                 DownloadStatus::Failed
             };
-            let terminal = status != DownloadStatus::InProgress;
+            let terminal = !matches!(status, DownloadStatus::InProgress | DownloadStatus::Paused);
 
             let (name, record_id, should_persist, reservation) = {
                 let Ok(mut state) = self.state.lock() else {
@@ -168,6 +178,14 @@ wrap_download_handler! {
                     .unwrap_or_else(|| download_record_id(id));
                 (name, record_id, should_persist, reservation)
             };
+
+            if let Ok(mut inner) = self.inner.lock() {
+                if terminal {
+                    inner.remove_download_callback(&record_id);
+                } else if let Some(callback) = callback {
+                    inner.remember_download_callback(record_id.clone(), callback.clone());
+                }
+            }
 
             if let Some(reservation) = reservation.filter(|_| terminal) {
                 let _ = fs::remove_file(reservation.marker);

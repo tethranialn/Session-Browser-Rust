@@ -3,9 +3,11 @@ use super::{
     tasks::{CloseBrowserWindowsTask, ShowBrowserWindowTask},
 };
 use crate::shared::{sessions::SessionContext, ui::branding};
+use super::download::DownloadControlAction;
 use session_browser_core::data::DownloadRecord;
 use cef::*;
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, OnceLock, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -24,6 +26,7 @@ pub struct SessionHandler {
     is_closing: bool,
     weak_self: Weak<Mutex<Self>>,
     session_context: Arc<Mutex<Option<SessionContext>>>,
+    download_callbacks: HashMap<String, DownloadItemCallback>,
 }
 
 impl SessionHandler {
@@ -48,8 +51,25 @@ impl SessionHandler {
                 is_closing: false,
                 weak_self: weak.clone(),
                 session_context,
+                download_callbacks: HashMap::new(),
             })
         })
+    }
+
+    pub(super) fn remember_download_callback(
+        &mut self,
+        record_id: String,
+        callback: DownloadItemCallback,
+    ) {
+        self.download_callbacks.insert(record_id, callback);
+    }
+
+    pub(super) fn download_callback(&self, record_id: &str) -> Option<DownloadItemCallback> {
+        self.download_callbacks.get(record_id).cloned()
+    }
+
+    pub(super) fn remove_download_callback(&mut self, record_id: &str) {
+        self.download_callbacks.remove(record_id);
     }
 
     pub(super) fn can_download(&self, tab_id: &str, raw_url: &str) -> bool {
