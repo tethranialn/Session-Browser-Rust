@@ -108,10 +108,11 @@ fn password_vault_page_html(
                 entries.iter().map(|entry| {
                     let id = escape_html(&entry.id);
                     format!(
-                        r#"<article class="entry"><div><strong>{}</strong><small>{}</small><span>{}</span></div><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></article>"#,
+                        r#"<article class="entry"><div><strong>{}</strong><small>{}</small><span>{}</span></div><div class="entry-actions"><form method="post" action="https://session-browser.invalid/vault/copy"><input type="hidden" name="id" value="{}"><button type="submit">Скопировать пароль</button></form><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></div></article>"#,
                         escape_html(&entry.title),
                         escape_html(&entry.origin),
                         escape_html(&entry.username),
+                        id,
                         id,
                     )
                 }).collect::<String>()
@@ -168,13 +169,13 @@ textarea{{resize:vertical;font-family:Consolas,monospace;font-size:12px}}
 button{{justify-self:start;border:1px solid #596b9b;border-radius:8px;padding:9px 14px;background:#34466f;color:#fff;cursor:pointer;font:inherit}}
 button:hover{{background:#405887}}button.danger{{border-color:#76515a;background:#462b33}}
 .entry{{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:13px 0;border-bottom:1px solid #343949}}
-.entry:last-child{{border-bottom:0}}.entry div{{display:grid;gap:4px;min-width:0}}.entry strong{{overflow-wrap:anywhere}}
-.entry small,.entry span{{color:#a7adbf;overflow-wrap:anywhere}}.entry form{{display:block;flex:0 0 auto}}
+.entry:last-child{{border-bottom:0}}.entry > div:not(.entry-actions){{display:grid;gap:4px;min-width:0}}.entry strong{{overflow-wrap:anywhere}}
+.entry small,.entry span{{color:#a7adbf;overflow-wrap:anywhere}}.entry-actions{{display:flex;gap:8px;align-items:center}}.entry-actions form{{display:block;flex:0 0 auto}}
 .status{{display:flex;justify-content:space-between;align-items:center;gap:18px}}.status p{{color:#a7adbf;margin:0}}
 .empty{{padding:16px;background:#131722;border-radius:8px;color:#a7adbf}}
-@media(max-width:600px){{body{{margin:24px auto}}.status,.entry{{align-items:stretch;flex-direction:column}}.entry form button{{width:100%}}}}
+@media(max-width:600px){{body{{margin:24px auto}}.status,.entry{{align-items:stretch;flex-direction:column}}.entry-actions{{flex-direction:column;align-items:stretch}}.entry-actions form button{{width:100%}}}}
 </style></head>
-<body><h1>Хранилище паролей</h1><p class="subtitle">AES-256-GCM · мастер-пароль не хранится · автоматическая блокировка</p>
+<body><h1>Хранилище паролей</h1><p class="subtitle">AES-256-GCM · мастер-пароль не хранится · блокировка через 10 минут · очистка скопированного пароля через 30 секунд</p>
 {notice}{content}
 </body></html>"#)
 }
@@ -1296,7 +1297,7 @@ mod tests {
             .record("https://recent.example/", "Recent page", 10)
             .unwrap();
 
-        let html = start_page_html(&library, true, SearchProvider::Google);
+        let html = start_page_html(&library, true);
         assert!(html.contains("href=\"https://example.com/?a=1&amp;b=2\""));
         assert!(html.contains("&lt;b&gt;Saved &amp; useful&lt;/b&gt;"));
         assert!(html.contains("Recent page"));
@@ -1320,7 +1321,7 @@ mod tests {
             .record("https://private.example/", "Regular history", 10)
             .unwrap();
 
-        let html = start_page_html(&library, false, SearchProvider::Google);
+        let html = start_page_html(&library, false);
         assert!(html.contains("Saved"));
         assert!(html.contains("История скрыта в анонимной вкладке."));
         assert!(!html.contains("Regular history"));
@@ -1562,12 +1563,15 @@ mod tests {
         let html = password_vault_page_html(Some(&status), &entries, Some("Saved safely"));
         assert!(html.contains("method=\"post\""));
         assert!(html.contains("/vault/save"));
+        assert!(html.contains("/vault/copy"));
+        assert!(html.contains("Скопировать пароль"));
         assert!(html.contains("/vault/delete"));
         assert!(html.contains("Example &lt;Work&gt;"));
         assert!(html.contains("alice"));
         assert!(!html.contains("password=\""));
         assert!(!html.contains("not-in-page-secret"));
         assert!(html.contains("автоблокировка через 10 минут"));
+        assert!(html.contains("30 секунд"));
 
         let private = password_vault_page_html(None, &entries, None);
         assert!(private.contains("Недоступно в анонимном режиме"));
@@ -1577,7 +1581,7 @@ mod tests {
 
     #[test]
     fn empty_library_has_helpful_placeholders() {
-        let html = start_page_html(&BrowserLibrary::default(), true, SearchProvider::Google);
+        let html = start_page_html(&BrowserLibrary::default(), true);
         assert!(html.contains("Здесь появятся сохранённые страницы."));
         assert!(html.contains("Недавно открытых страниц пока нет."));
     }

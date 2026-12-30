@@ -1591,6 +1591,7 @@ enum PasswordVaultAction {
     Delete,
     Import,
     ChangeMasterPassword,
+    Copy,
 }
 
 fn parse_password_vault_action(url: &str) -> Option<PasswordVaultAction> {
@@ -1604,6 +1605,7 @@ fn parse_password_vault_action(url: &str) -> Option<PasswordVaultAction> {
         "https://session-browser.invalid/vault/change-master-password" => {
             Some(PasswordVaultAction::ChangeMasterPassword)
         }
+        "https://session-browser.invalid/vault/copy" => Some(PasswordVaultAction::Copy),
         _ => None,
     }
 }
@@ -1676,6 +1678,7 @@ fn parse_vault_form_fields(
         PasswordVaultAction::Delete => &["id"],
         PasswordVaultAction::Import => &["csv"],
         PasswordVaultAction::ChangeMasterPassword => &["new_master_password", "confirm_password"],
+        PasswordVaultAction::Copy => &["id"],
     };
     let max_encoded_body = MAX_PASSWORD_CSV_BYTES
         .saturating_mul(3)
@@ -1897,6 +1900,10 @@ fn apply_password_vault_action(
         PasswordVaultAction::Delete => {
             store.delete_credential(required_vault_field(fields, "id")?)?;
             "Запись удалена.".to_owned()
+        }
+        PasswordVaultAction::Copy => {
+            store.copy_password(required_vault_field(fields, "id")?)?;
+            "Пароль скопирован. Буфер обмена будет очищен через 30 секунд или при блокировке хранилища.".to_owned()
         }
         PasswordVaultAction::Import => {
             let report = store.import_csv(required_vault_field(fields, "csv")?)?;
@@ -2402,6 +2409,10 @@ mod password_vault_route_tests {
             Some(PasswordVaultAction::ChangeMasterPassword)
         );
         assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/copy"),
+            Some(PasswordVaultAction::Copy)
+        );
+        assert_eq!(
             parse_password_vault_action("https://session-browser.invalid/vault/unlock?password=secret"),
             None
         );
@@ -2419,6 +2430,15 @@ mod password_vault_route_tests {
         ).unwrap();
         assert_eq!(parsed.get("master_password"), Some("ten+chars!"));
         assert_eq!(parsed.get("confirm_password"), Some("ten+chars!"));
+        let copy = parse_vault_form_fields(
+            "id=vault_0123456789abcdef01234567",
+            PasswordVaultAction::Copy,
+        ).unwrap();
+        assert_eq!(copy.get("id"), Some("vault_0123456789abcdef01234567"));
+        assert!(parse_vault_form_fields(
+            "id=vault_one&extra=unexpected",
+            PasswordVaultAction::Copy,
+        ).is_none());
 
         assert!(parse_vault_form_fields(
             "master_password=one&master_password=two&confirm_password=two",

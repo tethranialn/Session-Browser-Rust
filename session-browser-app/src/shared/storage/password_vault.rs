@@ -3,6 +3,7 @@ use session_browser_core::data::{
     PasswordVault, PasswordVaultEntrySummary, PasswordVaultEnvelope,
     PasswordVaultError, PasswordVaultPassword, VaultImportReport, MAX_PASSWORD_VAULT_BYTES,
 };
+use arboard::Clipboard;
 use std::{
     error::Error,
     fs,
@@ -12,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use zeroize::Zeroizing;
 
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(10 * 60);
 const AUTO_LOCK_POLL: Duration = Duration::from_secs(5);
@@ -28,6 +30,9 @@ pub struct PasswordVaultStatus {
 struct VaultRuntime {
     vault: Option<PasswordVault>,
     last_activity: Option<Instant>,
+    clipboard_generation: u64,
+    clipboard: Option<Clipboard>,
+    copied_password: Option<Zeroizing<String>>,
 }
 
 /// Application-facing vault service. It writes only the encrypted envelope;
@@ -38,11 +43,20 @@ pub struct PasswordVaultStore {
     runtime: Arc<Mutex<VaultRuntime>>,
 }
 
+impl Drop for VaultRuntime {
+    fn drop(&mut self) {
+        clear_vault_clipboard(self);
+    }
+}
+
 impl PasswordVaultStore {
     pub fn new(file: impl Into<PathBuf>) -> Self {
         let runtime = Arc::new(Mutex::new(VaultRuntime {
             vault: None,
             last_activity: None,
+            clipboard_generation: 0,
+            clipboard: None,
+            copied_password: None,
         }));
         start_auto_lock_worker(Arc::downgrade(&runtime));
         Self {
@@ -105,8 +119,60 @@ impl PasswordVaultStore {
         let mut runtime = self.runtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         runtime.vault.take();
         runtime.last_activity = None;
+        clear_vault_clipboard(&mut runtime);
         drop(runtime);
         self.status()
+    }
+
+    /// Copy one revealed password to the OS clipboard. The value is cleared
+    /// after 30 seconds only when the clipboard still contains this exact text;
+    /// copying something else in the meantime is never overwritten.
+    pub fn copy_password(&self, id: &str) -> Result<(), Box<dyn Error>> {
+        let mut runtime = self.lock_runtime()?;
+        touch_unlocked(&mut runtime)?;
+        let password = runtime
+            .vault
+            .as_ref()
+            .expect("touch_unlocked guarantees an open vault")
+            .password(id)?;
+        let secret = Zeroizing::new(password.expose().to_owned());
+
+        let mut clipboard = match runtime.clipboard.take() {
+            Some(clipboard) => clipboard,
+            None => Clipboard::new().map_err(|error| {
+                io::Error::other(format!("system clipboard is unavailable: {error}"))
+            })?,
+        };
+        if let Err(error) = clipboard.set_text(secret.as_str()) {
+            runtime.clipboard = Some(clipboard);
+            return Err(io::Error::other(format!(
+                "could not write system clipboard: {error}"
+            )).into());
+        }
+        runtime.clipboard = Some(clipboard);
+
+        runtime.clipboard_generation = runtime.clipboard_generation.wrapping_add(1);
+        let generation = runtime.clipboard_generation;
+        runtime.copied_password = Some(Zeroizing::new(secret.as_str().to_owned()));
+        runtime.last_activity = Some(Instant::now());
+        let weak_runtime = Arc::downgrade(&self.runtime);
+        drop(runtime);
+
+        let _ = thread::Builder::new()
+            .name("session-browser-vault-clipboard-expiry".to_owned())
+            .spawn(move || {
+                thread::sleep(Duration::from_secs(30));
+                let Some(runtime) = weak_runtime.upgrade() else {
+                    return;
+                };
+                let Ok(mut runtime) = runtime.lock() else {
+                    return;
+                };
+                if runtime.clipboard_generation == generation {
+                    clear_vault_clipboard(&mut runtime);
+                }
+            });
+        Ok(())
     }
 
     pub fn entries(&self) -> Result<Vec<PasswordVaultEntrySummary>, Box<dyn Error>> {
@@ -210,7 +276,33 @@ fn expire_if_idle(runtime: &mut VaultRuntime) {
     {
         runtime.vault.take();
         runtime.last_activity = None;
+        clear_vault_clipboard(runtime);
     }
+}
+
+fn clear_vault_clipboard(runtime: &mut VaultRuntime) {
+    runtime.clipboard_generation = runtime.clipboard_generation.wrapping_add(1);
+    let Some(secret) = runtime.copied_password.take() else {
+        runtime.clipboard.take();
+        return;
+    };
+    if let Some(mut clipboard) = runtime.clipboard.take() {
+        clear_clipboard_if_unchanged(&mut clipboard, secret.as_str());
+    }
+}
+
+fn clear_clipboard_if_unchanged(clipboard: &mut Clipboard, secret: &str) {
+    let Ok(mut current) = clipboard.get_text() else {
+        return;
+    };
+    let current = Zeroizing::new(std::mem::take(&mut current));
+    if clipboard_contains_our_secret(current.as_str(), secret) {
+        let _ = clipboard.clear();
+    }
+}
+
+fn clipboard_contains_our_secret(current: &str, expected: &str) -> bool {
+    current == expected
 }
 
 fn start_auto_lock_worker(runtime: Weak<Mutex<VaultRuntime>>) {
@@ -250,6 +342,13 @@ mod tests {
         ));
         fs::create_dir_all(&directory).unwrap();
         (directory.join("password-vault.json"), directory)
+    }
+
+    #[test]
+    fn clipboard_expiry_only_clears_the_password_that_was_copied() {
+        assert!(clipboard_contains_our_secret("password-a", "password-a"));
+        assert!(!clipboard_contains_our_secret("user-copied-text", "password-a"));
+        assert!(!clipboard_contains_our_secret("", "password-a"));
     }
 
     #[test]
