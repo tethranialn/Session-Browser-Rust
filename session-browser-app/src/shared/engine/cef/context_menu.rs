@@ -586,7 +586,7 @@ wrap_context_menu_handler! {
                     if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
                         return 1;
                     }
-                    if !open_tab_in_window(&self.tab_state, &self.tab_id, Some(url)) {
+                    if !open_tab_in_window(&self.tab_state, &self.tab_id, Some(url.clone())) {
                         if let Some(browser) = browser {
                             let anonymous = self
                                 .session_context

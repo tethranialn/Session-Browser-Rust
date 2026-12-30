@@ -944,15 +944,15 @@ mod tests {
 
     #[test]
     fn malformed_csv_quotes_and_oversized_rows_are_rejected() {
-        assert_eq!(
+        assert!(matches!(
             parse_password_csv("url,password\nhttps://example.com,\"unterminated\n"),
             Err(PasswordVaultError::CsvMalformed)
-        );
+        ));
         let csv = format!("url,password\n{}", "x".repeat(MAX_PASSWORD_CSV_BYTES + 1));
-        assert_eq!(
+        assert!(matches!(
             parse_password_csv(&csv),
             Err(PasswordVaultError::CsvTooLarge)
-        );
+        ));
     }
 
     #[test]

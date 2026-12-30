@@ -5,6 +5,7 @@ use session_browser_core::{
     data::{Account, Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
     permissions::{PermissionDecision, PermissionName},
+    tabs::{GroupKind, WorkspaceGroup},
     core::settings::SearchProvider,
 };
 

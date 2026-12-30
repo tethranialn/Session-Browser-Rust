@@ -29,7 +29,9 @@ wrap_button_delegate! {
     impl ButtonDelegate {
         fn on_button_pressed(&self, _button: Option<&mut Button>) {
             match &self.action {
-                TabButtonAction::NewTab => open_new_tab_in_window(&self.tab_state),
+                TabButtonAction::NewTab => {
+                    open_new_tab_in_window(&self.tab_state);
+                }
                 TabButtonAction::Activate(tab_id) => {
                     if let Some(cell) = self.tab_state.upgrade() {
                         if let Ok(mut slot) = cell.lock() {
@@ -134,8 +136,8 @@ impl WindowTabState {
             plus_button,
             tabs: Vec::new(),
             active_tab_id: initial_tab_id.clone(),
-            session_context,
-            handler,
+            session_context: session_context.clone(),
+            handler: handler.clone(),
             runtime_style,
             tab_state,
             closing_window: false,

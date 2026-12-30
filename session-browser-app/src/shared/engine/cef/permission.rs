@@ -69,7 +69,7 @@ wrap_permission_handler! {
 
 impl SessionPermissionHandler {
     fn requesting_origin(value: Option<&CefString>) -> Option<String> {
-        let value = value.map(|value| CefString::from(value).to_string())?;
+        let value = value.map(ToString::to_string)?;
         canonical_origin(&value).filter(|origin| origin == &value)
     }
 
@@ -118,19 +118,19 @@ impl SessionPermissionHandler {
 
     fn prompt_permissions_allowed(&self, origin: Option<&CefString>, requested: u32) -> bool {
         let flags = [
-            (PermissionRequestTypes::CAMERA_STREAM.get_raw(), &[PermissionName::MediaVideo][..]),
-            (PermissionRequestTypes::CAMERA_PAN_TILT_ZOOM.get_raw(), &[PermissionName::MediaVideo][..]),
-            (PermissionRequestTypes::MIC_STREAM.get_raw(), &[PermissionName::MediaAudio][..]),
-            (PermissionRequestTypes::GEOLOCATION.get_raw(), &[PermissionName::Geolocation][..]),
-            (PermissionRequestTypes::NOTIFICATIONS.get_raw(), &[PermissionName::Notifications][..]),
-            (PermissionRequestTypes::CLIPBOARD.get_raw(), &[PermissionName::ClipboardRead][..]),
-            (PermissionRequestTypes::LOCAL_FONTS.get_raw(), &[PermissionName::LocalFonts][..]),
-            (PermissionRequestTypes::IDLE_DETECTION.get_raw(), &[PermissionName::IdleDetection][..]),
-            (PermissionRequestTypes::MIDI_SYSEX.get_raw(), &[PermissionName::Midi, PermissionName::MidiSysex][..]),
-            (PermissionRequestTypes::POINTER_LOCK.get_raw(), &[PermissionName::PointerLock][..]),
-            (PermissionRequestTypes::LOCAL_NETWORK.get_raw(), &[PermissionName::LocalNetwork][..]),
-            (PermissionRequestTypes::LOCAL_NETWORK_ACCESS_DEPRECATED.get_raw(), &[PermissionName::LocalNetwork][..]),
-            (PermissionRequestTypes::LOOPBACK_NETWORK.get_raw(), &[PermissionName::LoopbackNetwork][..]),
+            (PermissionRequestTypes::CAMERA_STREAM.get_raw() as u32, &[PermissionName::MediaVideo][..]),
+            (PermissionRequestTypes::CAMERA_PAN_TILT_ZOOM.get_raw() as u32, &[PermissionName::MediaVideo][..]),
+            (PermissionRequestTypes::MIC_STREAM.get_raw() as u32, &[PermissionName::MediaAudio][..]),
+            (PermissionRequestTypes::GEOLOCATION.get_raw() as u32, &[PermissionName::Geolocation][..]),
+            (PermissionRequestTypes::NOTIFICATIONS.get_raw() as u32, &[PermissionName::Notifications][..]),
+            (PermissionRequestTypes::CLIPBOARD.get_raw() as u32, &[PermissionName::ClipboardRead][..]),
+            (PermissionRequestTypes::LOCAL_FONTS.get_raw() as u32, &[PermissionName::LocalFonts][..]),
+            (PermissionRequestTypes::IDLE_DETECTION.get_raw() as u32, &[PermissionName::IdleDetection][..]),
+            (PermissionRequestTypes::MIDI_SYSEX.get_raw() as u32, &[PermissionName::Midi, PermissionName::MidiSysex][..]),
+            (PermissionRequestTypes::POINTER_LOCK.get_raw() as u32, &[PermissionName::PointerLock][..]),
+            (PermissionRequestTypes::LOCAL_NETWORK.get_raw() as u32, &[PermissionName::LocalNetwork][..]),
+            (PermissionRequestTypes::LOCAL_NETWORK_ACCESS_DEPRECATED.get_raw() as u32, &[PermissionName::LocalNetwork][..]),
+            (PermissionRequestTypes::LOOPBACK_NETWORK.get_raw() as u32, &[PermissionName::LoopbackNetwork][..]),
         ];
         let supported = flags.iter().fold(0, |mask, (flag, _)| mask | *flag);
         if requested == 0 || requested & !supported != 0 {
