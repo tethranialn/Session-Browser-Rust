@@ -142,10 +142,12 @@ fn groups_page_html(groups: &[WorkspaceGroup], can_edit: bool) -> String {
     } else {
         ""
     };
-    let rows = if groups.is_empty() {
+    let rows = if !can_edit {
+        r#"<p class="empty">Список групп скрыт в анонимной вкладке.</p>"#.to_owned()
+    } else if groups.is_empty() {
         r#"<p class="empty">Групп пока нет.</p>"#.to_owned()
     } else {
-        groups.iter().map(|group| render_group(group, can_edit)).collect::<String>()
+        groups.iter().map(|group| render_group(group, true)).collect::<String>()
     };
     library_page_html("Группы и сессии", &format!("{create_form}{rows}"))
 }
@@ -158,10 +160,16 @@ fn render_group(group: &WorkspaceGroup, can_edit: bool) -> String {
         GroupKind::Isolated => "Изолированная группа",
     };
     let domain = escape_html(group.domain.as_deref().unwrap_or("Общий профиль"));
-    let tabs = if group.tabs.is_empty() {
+    // Never reveal anonymous-tab titles or URLs in the regular workspace manager.
+    let visible_tabs = group
+        .tabs
+        .iter()
+        .filter(|tab| !tab.identity.anonymous)
+        .collect::<Vec<_>>();
+    let tabs = if visible_tabs.is_empty() {
         r#"<p class="empty">Вкладок нет. Откройте группу, чтобы создать первую.</p>"#.to_owned()
     } else {
-        group.tabs.iter().map(|tab| format!(
+        visible_tabs.iter().map(|tab| format!(
             r#"<div class="group-tab"><strong>{}</strong><small>{}</small></div>"#,
             escape_html(&tab.title),
             escape_html(tab.url.as_deref().unwrap_or("Новая вкладка")),
@@ -198,7 +206,7 @@ fn render_group(group: &WorkspaceGroup, can_edit: bool) -> String {
 <div class="group-tabs">{tabs}</div>{controls}
 </article>"#,
         escape_html(&group.name),
-        group.tabs.len(),
+        visible_tabs.len(),
     )
 }
 
@@ -895,6 +903,50 @@ mod tests {
         assert!(!private.contains("bookmark-filter"));
         assert!(!private.contains("export-bookmarks"));
         assert!(!private.contains("bookmarks/add"));
+    }
+
+    #[test]
+    fn group_manager_never_exposes_anonymous_tab_metadata() {
+        use session_browser_core::tabs::tab::{TabRef, WorkspaceTab};
+
+        let group = WorkspaceGroup {
+            id: "group_main".into(),
+            kind: GroupKind::NormalBrowser,
+            name: "Личное".into(),
+            color: None,
+            domain: None,
+            tabs: vec![
+                WorkspaceTab {
+                    identity: TabRef {
+                        id: "tab_regular".into(),
+                        anonymous: false,
+                    },
+                    url: Some("https://regular.example/".into()),
+                    title: "Обычная вкладка".into(),
+                    pinned: false,
+                },
+                WorkspaceTab {
+                    identity: TabRef {
+                        id: "tab_private".into(),
+                        anonymous: true,
+                    },
+                    url: Some("https://private.example/secret".into()),
+                    title: "Секретная приватная вкладка".into(),
+                    pinned: false,
+                },
+            ],
+        };
+
+        let regular = groups_page_html(std::slice::from_ref(&group), true);
+        assert!(regular.contains("Обычная вкладка"));
+        assert!(!regular.contains("Секретная приватная вкладка"));
+        assert!(regular.contains("1 вкладок"));
+
+        let private = groups_page_html(std::slice::from_ref(&group), false);
+        assert!(private.contains("Список групп скрыт"));
+        assert!(!private.contains("group_main"));
+        assert!(!private.contains("regular.example"));
+        assert!(!private.contains("private.example"));
     }
 
     #[test]
