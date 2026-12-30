@@ -186,7 +186,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 fn setting_option(field: &str, value: &str, label: &str, active: bool) -> String {
     let state = if active { " active" } else { "" };
     format!(
-        "<a class=\\"option{state}\\" href=\\"https://session-browser.invalid/settings/set/{}/{}\\">{}</a>",
+        "<a class=\"option{state}\" href=\"https://session-browser.invalid/settings/set/{}/{}\">{}</a>",
         escape_html(field),
         escape_html(value),
         escape_html(label),
@@ -197,7 +197,7 @@ fn setting_toggle(field: &str, label: &str, enabled: bool) -> String {
     let (value, caption) = if enabled { ("0", "Выкл.") } else { ("1", "Вкл.") };
     let state = if enabled { "включено" } else { "выключено" };
     format!(
-        "<div class=\\"setting\\"><span class=\\"label\\">{}</span><div class=\\"options\\"><span class=\\"note\\">{state}</span><a class=\\"option\\" href=\\"https://session-browser.invalid/settings/set/{}/{}\\">{caption}</a></div></div>",
+        "<div class=\"setting\"><span class=\"label\">{}</span><div class=\"options\"><span class=\"note\">{state}</span><a class=\"option\" href=\"https://session-browser.invalid/settings/set/{}/{}\">{caption}</a></div></div>",
         escape_html(label),
         escape_html(field),
         value,
