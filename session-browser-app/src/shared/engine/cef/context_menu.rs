@@ -1,7 +1,10 @@
 //! Native page and link context-menu commands for the CEF browser.
 use cef::*;
 use crate::shared::{
-    application::{open_isolated_group_window, open_new_browser_window_at_url},
+    application::{
+        open_isolated_group_window, open_new_browser_window_at_url, open_tab_in_window,
+        WindowTabState,
+    },
     engine::cef::SessionHandler,
     sessions::SessionContext,
     ui::{resources, toolbar::search_url_with_provider},
@@ -13,7 +16,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +43,7 @@ const MENU_TOGGLE_PIN: i32 = 8_116;
 const MENU_DUPLICATE_TAB: i32 = 8_117;
 const MENU_OPEN_LINK_ISOLATED_GROUP: i32 = 8_118;
 const MENU_OPEN_PAGE_ISOLATED_GROUP: i32 = 8_119;
+const MENU_OPEN_LINK_TAB: i32 = 8_120;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -174,6 +178,7 @@ wrap_context_menu_handler! {
         tab_id: String,
         inner: Arc<Mutex<SessionHandler>>,
         internal_pages: Arc<Mutex<std::collections::HashSet<String>>>,
+        tab_state: Weak<Mutex<Option<WindowTabState>>>,
     }
 
     impl ContextMenuHandler {
@@ -255,18 +260,21 @@ wrap_context_menu_handler! {
 
             let link_url = CefString::from(&params.link_url()).to_string();
             if !link_url.is_empty() {
+                let open_link_tab_label = CefString::from("Открыть ссылку в новой вкладке");
                 let open_link_label = CefString::from("Открыть ссылку в новом окне");
                 let open_private_link_label = CefString::from("Открыть ссылку в анонимном окне");
                 let copy_link_label = CefString::from("Копировать ссылку");
                 let isolated_link_label = CefString::from("Открыть ссылку в изолированной группе");
                 model.add_separator();
                 model.add_item(MENU_COPY_LINK_ADDRESS, Some(&copy_link_label));
+                model.add_item(MENU_OPEN_LINK_TAB, Some(&open_link_tab_label));
                 model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
                 model.add_item(MENU_OPEN_LINK_PRIVATE_WINDOW, Some(&open_private_link_label));
                 model.add_item(MENU_OPEN_LINK_ISOLATED_GROUP, Some(&isolated_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
                 let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
                 model.set_enabled(MENU_COPY_LINK_ADDRESS, allowed);
+                model.set_enabled(MENU_OPEN_LINK_TAB, allowed);
                 model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
                 model.set_enabled(MENU_OPEN_LINK_PRIVATE_WINDOW, allowed);
                 model.set_enabled(MENU_OPEN_LINK_ISOLATED_GROUP, allowed);
@@ -505,9 +513,6 @@ wrap_context_menu_handler! {
                     1
                 }
                 MENU_DUPLICATE_TAB => {
-                    let Some(browser) = browser else {
-                        return 1;
-                    };
                     let Some(params) = params else {
                         return 1;
                     };
@@ -515,21 +520,25 @@ wrap_context_menu_handler! {
                     if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
                         return 1;
                     }
-                    let anonymous = self
-                        .session_context
-                        .lock()
-                        .ok()
-                        .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
-                        .unwrap_or(true);
-                    if let Some(host) = browser.host() {
-                        open_new_browser_window_at_url(
-                            self.session_context.clone(),
-                            self.inner.clone(),
-                            &self.tab_id,
-                            host.runtime_style(),
-                            anonymous,
-                            Some(url),
-                        );
+                    if !open_tab_in_window(&self.tab_state, &self.tab_id, Some(url.clone())) {
+                        if let Some(browser) = browser {
+                            let anonymous = self
+                                .session_context
+                                .lock()
+                                .ok()
+                                .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
+                                .unwrap_or(true);
+                            if let Some(host) = browser.host() {
+                                open_new_browser_window_at_url(
+                                    self.session_context.clone(),
+                                    self.inner.clone(),
+                                    &self.tab_id,
+                                    host.runtime_style(),
+                                    anonymous,
+                                    Some(url),
+                                );
+                            }
+                        }
                     }
                     1
                 }
@@ -565,6 +574,36 @@ wrap_context_menu_handler! {
                     if allowed_group_url(&self.session_context, &self.tab_id, &url) {
                         if let Err(error) = copy_to_clipboard(&url) {
                             eprintln!("Failed to copy image address: {error}");
+                        }
+                    }
+                    1
+                }
+                MENU_OPEN_LINK_TAB => {
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    if !open_tab_in_window(&self.tab_state, &self.tab_id, Some(url)) {
+                        if let Some(browser) = browser {
+                            let anonymous = self
+                                .session_context
+                                .lock()
+                                .ok()
+                                .and_then(|context| context.as_ref().map(|context| context.is_anonymous_tab(&self.tab_id)))
+                                .unwrap_or(true);
+                            if let Some(host) = browser.host() {
+                                open_new_browser_window_at_url(
+                                    self.session_context.clone(),
+                                    self.inner.clone(),
+                                    &self.tab_id,
+                                    host.runtime_style(),
+                                    anonymous,
+                                    Some(url),
+                                );
+                            }
                         }
                     }
                     1
@@ -707,6 +746,7 @@ mod tests {
             MENU_DOWNLOAD_LINK,
             MENU_SEARCH_SELECTION,
             MENU_OPEN_LINK_WINDOW,
+            MENU_OPEN_LINK_TAB,
             MENU_OPEN_LINK_PRIVATE_WINDOW,
             MENU_DOWNLOAD_IMAGE,
             MENU_COPY_PAGE_ADDRESS,
@@ -716,9 +756,6 @@ mod tests {
             MENU_SITE_PERMISSIONS,
             MENU_TOGGLE_MUTE,
             MENU_TOGGLE_PIN,
-            MENU_DUPLICATE_TAB,
-            MENU_OPEN_LINK_ISOLATED_GROUP,
-            MENU_OPEN_PAGE_ISOLATED_GROUP,
             MENU_DUPLICATE_TAB,
             MENU_OPEN_LINK_ISOLATED_GROUP,
             MENU_OPEN_PAGE_ISOLATED_GROUP,
@@ -732,7 +769,7 @@ mod tests {
     fn site_permission_menu_command_is_unique_and_has_a_stable_id() {
         let ids = [
             MENU_BACK, MENU_FORWARD, MENU_RELOAD, MENU_PRINT, MENU_BOOKMARK,
-            MENU_DOWNLOAD_LINK, MENU_SEARCH_SELECTION, MENU_OPEN_LINK_WINDOW,
+            MENU_DOWNLOAD_LINK, MENU_SEARCH_SELECTION, MENU_OPEN_LINK_WINDOW, MENU_OPEN_LINK_TAB,
             MENU_OPEN_LINK_PRIVATE_WINDOW, MENU_DOWNLOAD_IMAGE, MENU_COPY_PAGE_ADDRESS,
             MENU_COPY_LINK_ADDRESS, MENU_COPY_IMAGE_ADDRESS, MENU_CLEAR_SITE_DATA,
             MENU_SITE_PERMISSIONS,
@@ -747,6 +784,7 @@ mod tests {
         assert_eq!(MENU_DUPLICATE_TAB, 8_117);
         assert_eq!(MENU_OPEN_LINK_ISOLATED_GROUP, 8_118);
         assert_eq!(MENU_OPEN_PAGE_ISOLATED_GROUP, 8_119);
+        assert_eq!(MENU_OPEN_LINK_TAB, 8_120);
     }
 
     #[test]

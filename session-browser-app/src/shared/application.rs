@@ -329,38 +329,95 @@ impl WindowTabState {
 pub(super) fn open_new_tab_in_window(
     tab_state: &Weak<Mutex<Option<WindowTabState>>>,
 ) -> bool {
-    let Some(cell) = tab_state.upgrade() else {
-        return false;
-    };
-    let (session_context, handler, source_tab_id, runtime_style) = {
+    let source_tab_id = {
+        let Some(cell) = tab_state.upgrade() else {
+            return false;
+        };
         let Ok(slot) = cell.lock() else {
             return false;
         };
         let Some(state) = slot.as_ref() else {
             return false;
         };
+        state.active_tab_id.clone()
+    };
+    open_tab_in_window(tab_state, &source_tab_id, None)
+}
+
+/// Open an arbitrary destination as a sibling CEF BrowserView in the same window.
+/// The source tab determines privacy mode, request context and group navigation policy.
+pub(super) fn open_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+    source_tab_id: &str,
+    initial_url: Option<String>,
+) -> bool {
+    let Some(cell) = tab_state.upgrade() else {
+        return false;
+    };
+    let (session_context, handler, runtime_style) = {
+        let Ok(slot) = cell.lock() else {
+            return false;
+        };
+        let Some(state) = slot.as_ref() else {
+            return false;
+        };
+        if !state.tabs.iter().any(|tab| tab.tab_id == source_tab_id) {
+            return false;
+        }
         (
             state.session_context.clone(),
             state.handler.clone(),
-            state.active_tab_id.clone(),
             state.runtime_style,
         )
     };
-    let (tab_id, policy, mut request_context, start_page_url) = {
+    let (tab_id, policy, mut request_context, start_page_url, url_to_load) = {
         let Ok(mut context) = session_context.lock() else {
             return false;
         };
         let Some(context) = context.as_mut() else {
             return false;
         };
-        let anonymous = context.is_anonymous_tab(&source_tab_id);
-        let tab_id = match context.create_sibling_tab(&source_tab_id, anonymous) {
+        let anonymous = context.is_anonymous_tab(source_tab_id);
+        if let Some(url) = initial_url.as_deref() {
+            let Ok(parsed) = session_browser_core::core::security::parse_web_url(url) else {
+                return false;
+            };
+            let Ok(source_policy) = context.navigation_policy(source_tab_id) else {
+                return false;
+            };
+            let target = session_browser_core::navigation::ParsedNavigationTarget {
+                scheme: parsed.scheme(),
+                hostname: parsed.host_str().unwrap_or_default(),
+                has_username: !parsed.username().is_empty(),
+                has_password: parsed.password().is_some(),
+                is_about_blank: false,
+            };
+            if session_browser_core::navigation::validate_navigation(
+                &source_policy,
+                &target,
+            ).is_err() {
+                return false;
+            }
+        }
+
+        let tab_id = match context.create_sibling_tab(source_tab_id, anonymous) {
             Ok(id) => id,
             Err(error) => {
                 eprintln!("Cannot create workspace tab: {error}");
                 return false;
             }
         };
+        if let Some(url) = initial_url.as_deref() {
+            if let Err(error) = context.update_tab_navigation(
+                &tab_id,
+                Some(url.to_owned()),
+                "New tab",
+            ) {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot set new tab destination: {error}");
+                return false;
+            }
+        }
         let policy = match context.navigation_policy(&tab_id) {
             Ok(policy) => policy,
             Err(error) => {
@@ -380,10 +437,11 @@ pub(super) fn open_new_tab_in_window(
             !anonymous,
             context.settings().search_provider,
         );
-        (tab_id, policy, request_context, start_page_url)
+        let url_to_load = initial_url.unwrap_or_else(|| start_page_url.clone());
+        (tab_id, policy, request_context, start_page_url, url_to_load)
     };
 
-    let url = CefString::from(start_page_url.as_str());
+    let url = CefString::from(url_to_load.as_str());
     let settings = BrowserSettings::default();
     let mut client = SessionBrowserClient::new(
         handler,
