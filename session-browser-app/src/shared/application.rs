@@ -287,16 +287,18 @@ impl WindowTabState {
     }
 }
 
-pub(super) fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabState>>>) {
+pub(super) fn open_new_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+) -> bool {
     let Some(cell) = tab_state.upgrade() else {
-        return;
+        return false;
     };
     let (session_context, handler, source_tab_id, runtime_style) = {
         let Ok(slot) = cell.lock() else {
-            return;
+            return false;
         };
         let Some(state) = slot.as_ref() else {
-            return;
+            return false;
         };
         (
             state.session_context.clone(),
@@ -307,30 +309,30 @@ pub(super) fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabStat
     };
     let (tab_id, policy, mut request_context, start_page_url) = {
         let Ok(mut context) = session_context.lock() else {
-            return;
+            return false;
         };
         let Some(context) = context.as_mut() else {
-            return;
+            return false;
         };
         let tab_id = match context.create_sibling_tab(&source_tab_id, false) {
             Ok(id) => id,
             Err(error) => {
                 eprintln!("Cannot create workspace tab: {error}");
-                return;
+                return false;
             }
         };
         let policy = match context.navigation_policy(&tab_id) {
             Ok(policy) => policy,
             Err(error) => {
                 let _ = context.close_tab(&tab_id);
-                return;
+                return false;
             }
         };
         let request_context = match context.context_for_tab(&tab_id) {
             Ok(value) => value.clone(),
             Err(error) => {
                 let _ = context.close_tab(&tab_id);
-                return;
+                return false;
             }
         };
         let start_page_url = resources::start_page_url_with_provider(
@@ -366,20 +368,38 @@ pub(super) fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabStat
                 let _ = context.close_tab(&tab_id);
             }
         }
-        return;
+        return false;
     };
 
     let Ok(mut slot) = cell.lock() else {
-        return;
+        if let Ok(mut context) = session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        return false;
     };
     let Some(state) = slot.as_mut() else {
-        return;
+        drop(slot);
+        if let Ok(mut context) = session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        return false;
     };
-    if state.add_browser_view(tab_id.clone(), browser_view, "Новая вкладка") {
-        state.activate_tab(&tab_id);
+    if !state.add_browser_view(tab_id.clone(), browser_view, "Новая вкладка") {
+        drop(slot);
+        if let Ok(mut context) = session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        return false;
     }
+    state.activate_tab(&tab_id);
+    true
 }
-
 
 pub(super) fn activate_tab_in_window(
     tab_state: &Weak<Mutex<Option<WindowTabState>>>,
