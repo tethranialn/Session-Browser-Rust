@@ -30,6 +30,7 @@ semver = "1"
 sha2 = "0.10"
 url = "2"
 zeroize = "1"
+rand = "0.8"
 arboard = { version = "3.7", default-features = false }
 
 [build-dependencies]

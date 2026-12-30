@@ -518,6 +518,7 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
         ("open-start-page", "Открывать стартовую страницу при запуске", settings.open_start_page_on_startup),
         ("check-updates", "Проверять обновления при запуске", settings.check_updates_on_start),
         ("auto-suspend", "Автоматически приостанавливать неактивные вкладки", settings.auto_suspend_enabled),
+        ("password-save-prompt", "Предлагать сохранение паролей после входа", settings.password_save_prompt_enabled),
     ]
     .iter()
     .map(|(field, label, enabled)| setting_toggle(field, label, *enabled))

@@ -52,6 +52,7 @@ wrap_client! {
                 self.inner.clone(),
                 self.tab_id.clone(),
                 self.tab_state.clone(),
+                self.session_context.clone(),
             ))
         }
 

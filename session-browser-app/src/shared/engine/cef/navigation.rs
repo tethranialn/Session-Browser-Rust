@@ -287,6 +287,50 @@ wrap_request_handler! {
                 return 1;
             }
 
+            if let Some((token, save)) = parse_password_candidate_action(&url) {
+                let origin = frame.as_ref().and_then(|frame| {
+                    (frame.is_main() != 0 && user_gesture != 0)
+                        .then(|| CefString::from(&frame.url()).to_string())
+                        .and_then(|source| web_origin(&source))
+                });
+                let result = if let Some(origin) = origin.as_deref() {
+                    let store = self.session_context.lock().ok().and_then(|guard| {
+                        guard.as_ref().and_then(|context| {
+                            (!context.is_anonymous_tab(&self.tab_id))
+                                .then(|| context.password_vault().clone())
+                        })
+                    });
+                    match store {
+                        Some(store) if save => store.save_pending_password_candidate(
+                            &token, &self.tab_id, origin
+                        ).map(|_| true),
+                        Some(store) => Ok(store.dismiss_password_candidate(
+                            &token, &self.tab_id, origin
+                        )),
+                        _ => Ok(false),
+                    }
+                } else {
+                    Ok(false)
+                };
+                if let Some(frame) = frame {
+                    let message = match result {
+                        Ok(true) if save => "Пароль сохранён в защищённом хранилище.",
+                        Ok(true) => "Предложение сохранить пароль закрыто.",
+                        Ok(false) => "Предложение сохранить пароль больше не действует.",
+                        Err(_) => "Не удалось сохранить пароль. Проверьте, что хранилище разблокировано.",
+                    };
+                    let encoded = serde_json::to_string(message)
+                        .unwrap_or_else(|_| "\"Готово\"".to_owned());
+                    let script = format!(
+                        "(()=>{{const h=document.getElementById('__session_browser_password_prompt_host');if(h)h.remove();const n=document.createElement('div');n.textContent={encoded};n.style.cssText='position:fixed;z-index:2147483647;right:18px;bottom:18px;padding:12px 16px;border-radius:10px;background:#1c2332;color:#fff;font:14px Segoe UI,sans-serif;box-shadow:0 6px 28px #0008';document.documentElement.appendChild(n);setTimeout(()=>n.remove(),3500);}})();"
+                    );
+                    let script = CefString::from(script.as_str());
+                    let source = CefString::from("https://session-browser.invalid/password-save-result");
+                    frame.execute_java_script(Some(&script), Some(&source), 0);
+                }
+                return 1;
+            }
+
             if url == "https://session-browser.invalid/vault/open" {
                 let authorized = frame.as_ref().is_some_and(|frame| {
                     let source_url = CefString::from(&frame.url()).to_string();
@@ -490,11 +534,16 @@ wrap_request_handler! {
                 is_about_blank: url == "about:blank",
             };
 
-            if validate_navigation(&self.navigation_policy, &target).is_err() {
-                1
-            } else {
-                0
+            let allowed = validate_navigation(&self.navigation_policy, &target).is_ok();
+            if allowed && user_gesture != 0 {
+                capture_submitted_password_candidate(
+                    request,
+                    frame.as_deref(),
+                    &self.session_context,
+                    &self.tab_id,
+                );
             }
+            if allowed { 0 } else { 1 }
         }
     }
 }
@@ -1594,6 +1643,22 @@ enum PasswordVaultAction {
     Copy,
 }
 
+fn parse_password_candidate_action(url: &str) -> Option<(String, bool)> {
+    let path = url.strip_prefix("https://session-browser.invalid/vault/candidate/")?;
+    let (token, action) = path.split_once('/')?;
+    if token.len() != 48
+        || !token.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        || action.contains(['/', '?', '#'])
+    {
+        return None;
+    }
+    match action {
+        "save" => Some((token.to_owned(), true)),
+        "dismiss" => Some((token.to_owned(), false)),
+        _ => None,
+    }
+}
+
 fn parse_password_vault_action(url: &str) -> Option<PasswordVaultAction> {
     match url {
         "https://session-browser.invalid/vault/setup" => Some(PasswordVaultAction::Setup),
@@ -1626,12 +1691,130 @@ impl Drop for SensitiveFormFields {
     }
 }
 
+const MAX_PASSWORD_CANDIDATE_BODY: usize = 128 * 1024;
+
+fn capture_submitted_password_candidate(
+    request: &Request,
+    frame: Option<&Frame>,
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+) {
+    let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
+        return;
+    };
+    let source_url = CefString::from(&frame.url()).to_string();
+    let destination_url = CefString::from(&request.url()).to_string();
+    let Some(source_origin) = web_origin(&source_url) else { return; };
+    let Some(destination_origin) = web_origin(&destination_url) else { return; };
+    if source_origin != destination_origin {
+        return;
+    }
+    let method = CefString::from(&request.method()).to_string();
+    if !method.eq_ignore_ascii_case("POST") {
+        return;
+    }
+    let content_type_name = CefString::from("Content-Type");
+    let content_type = CefString::from(
+        &request.header_by_name(Some(&content_type_name))
+    ).to_string().to_ascii_lowercase();
+    if !content_type.starts_with("application/x-www-form-urlencoded") {
+        return;
+    }
+    let permitted = session_context.lock().ok().is_some_and(|guard| {
+        guard.as_ref().is_some_and(|context| {
+            !context.is_anonymous_tab(tab_id)
+                && context.settings().password_save_prompt_enabled
+                && context.password_vault().status().unlocked
+        })
+    });
+    if !permitted {
+        return;
+    }
+    let Some(mut body) = read_form_post_body(request, MAX_PASSWORD_CANDIDATE_BODY) else {
+        return;
+    };
+    let candidate = parse_submitted_login_form(&body);
+    body.zeroize();
+    let Some((username, password)) = candidate else { return; };
+    let title = Url::parse(&destination_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| source_origin.clone());
+    if let Ok(guard) = session_context.lock() {
+        if let Some(context) = guard.as_ref() {
+            let _ = context.password_vault().remember_password_candidate(
+                tab_id, &source_origin, &title, &username, &password,
+            );
+        }
+    }
+}
+
+fn web_origin(value: &str) -> Option<String> {
+    let parsed = Url::parse(value).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    Some(parsed.origin().ascii_serialization())
+}
+
+fn parse_submitted_login_form(body: &str) -> Option<(String, zeroize::Zeroizing<String>)> {
+    if body.is_empty() || body.len() > MAX_PASSWORD_CANDIDATE_BODY {
+        return None;
+    }
+    let mut username = None;
+    let mut password = None;
+    for pair in body.split('&') {
+        let (raw_key, raw_value) = pair.split_once('=')?;
+        let key = decode_vault_form_component(raw_key, 128, false)?;
+        let key = key.to_ascii_lowercase().replace(['_', '-'], "");
+        let is_username = matches!(
+            key.as_str(),
+            "username" | "user" | "login" | "email" | "emailaddress" | "identifier"
+        );
+        let is_password = matches!(
+            key.as_str(),
+            "password" | "passwd" | "pass" | "currentpassword" | "loginpassword"
+        );
+        if !is_username && !is_password {
+            continue;
+        }
+        if is_username {
+            if username.is_some() {
+                return None;
+            }
+            let value = decode_vault_form_component(raw_value, 254, false)?;
+            let value = value.trim().to_owned();
+            if value.is_empty() {
+                return None;
+            }
+            username = Some(value);
+        } else {
+            if password.is_some() {
+                return None;
+            }
+            let value = zeroize::Zeroizing::new(decode_vault_form_component(raw_value, 4096, false)?);
+            if value.is_empty() {
+                return None;
+            }
+            password = Some(value);
+        }
+    }
+    Some((username?, password?))
+}
+
 fn read_vault_post_body(request: &Request) -> Option<String> {
+    read_form_post_body(request, MAX_PASSWORD_CSV_BYTES.saturating_add(64 * 1024))
+}
+
+fn read_form_post_body(request: &Request, max_bytes: usize) -> Option<String> {
     let post_data = request.post_data()?;
     if post_data.has_excluded_elements() != 0 || post_data.element_count() != 1 {
         return None;
     }
-
     let mut elements = Vec::new();
     post_data.elements(Some(&mut elements));
     if elements.len() != 1 {
@@ -1641,15 +1824,10 @@ fn read_vault_post_body(request: &Request) -> Option<String> {
     if element.get_type() != PostdataelementType::BYTES {
         return None;
     }
-
     let byte_count = element.bytes_count();
-    let max_encoded = MAX_PASSWORD_CSV_BYTES
-        .saturating_mul(3)
-        .saturating_add(64 * 1024);
-    if byte_count == 0 || byte_count > max_encoded {
+    if byte_count == 0 || byte_count > max_bytes.saturating_mul(3).saturating_add(64) {
         return None;
     }
-
     let mut bytes = vec![0u8; byte_count];
     let read = element.bytes(byte_count, bytes.as_mut_ptr());
     if read != byte_count {
@@ -2394,6 +2572,66 @@ mod password_vault_route_tests {
         );
         assert_eq!(
             parse_password_vault_action("https://session-browser.invalid/vault/open?password=secret"),
+            None
+        );
+    }
+
+    #[test]
+    fn password_save_prompt_setting_is_persisted_through_exact_toggle_routes() {
+        assert_eq!(
+            parse_settings_action(
+                "https://session-browser.invalid/settings/set/password-save-prompt/0"
+            ),
+            Some(SettingsAction::Boolean(SettingsBoolean::PasswordSavePrompt, false))
+        );
+        assert_eq!(
+            parse_settings_action(
+                "https://session-browser.invalid/settings/set/password-save-prompt/1"
+            ),
+            Some(SettingsAction::Boolean(SettingsBoolean::PasswordSavePrompt, true))
+        );
+        assert_eq!(
+            parse_settings_action(
+                "https://session-browser.invalid/settings/set/password-save-prompt/true"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn submitted_login_form_parser_requires_clear_username_and_password_fields() {
+        let (username, password) =
+            parse_submitted_login_form("username=alice&password=p%40ss+word").unwrap();
+        assert_eq!(username, "alice");
+        assert_eq!(password.as_str(), "p@ss word");
+        let (username, password) =
+            parse_submitted_login_form("email=alice%40example.com&passwd=secret&remember=1").unwrap();
+        assert_eq!(username, "alice@example.com");
+        assert_eq!(password.as_str(), "secret");
+        assert!(parse_submitted_login_form("username=alice&password=one&password=two").is_none());
+        assert!(parse_submitted_login_form("username=alice&password=").is_none());
+        assert!(parse_submitted_login_form("login=alice&new_password=secret").is_none());
+    }
+
+    #[test]
+    fn password_candidate_action_routes_are_exact_and_one_time() {
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            parse_password_candidate_action(&format!(
+                "https://session-browser.invalid/vault/candidate/{token}/save"
+            )),
+            Some((token.to_owned(), true))
+        );
+        assert_eq!(
+            parse_password_candidate_action(&format!(
+                "https://session-browser.invalid/vault/candidate/{token}/dismiss"
+            )),
+            Some((token.to_owned(), false))
+        );
+        assert_eq!(
+            parse_password_candidate_action(&format!(
+                "https://session-browser.invalid/vault/candidate/{token}/save?secret=1"
+            )),
             None
         );
     }

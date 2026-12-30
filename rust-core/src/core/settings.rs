@@ -81,6 +81,7 @@ pub struct BrowserSettings {
     pub show_clock_seconds: bool,
     pub show_battery: bool,
     pub check_updates_on_start: bool,
+    pub password_save_prompt_enabled: bool,
     pub keep_signed_in: bool,
     pub remember_tile_positions: bool,
     pub open_start_page_on_startup: bool,
@@ -113,6 +114,7 @@ impl Default for BrowserSettings {
             show_clock_seconds: false,
             show_battery: false,
             check_updates_on_start: true,
+            password_save_prompt_enabled: true,
             keep_signed_in: true,
             remember_tile_positions: true,
             open_start_page_on_startup: true,
@@ -198,6 +200,7 @@ mod tests {
         assert_eq!(settings.auto_suspend_minutes, 30);
         assert_eq!(settings.search_provider, SearchProvider::Google);
         assert!(settings.keep_signed_in);
+        assert!(settings.password_save_prompt_enabled);
     }
 
     #[test]
@@ -244,6 +247,7 @@ mod tests {
         let old: BrowserSettings =
             serde_json::from_str(r#"{"theme":"light","zoom":1.2}"#).unwrap();
         assert_eq!(old.search_provider, SearchProvider::Google);
+        assert!(old.password_save_prompt_enabled);
 
         let mut current = old;
         current.search_provider = SearchProvider::DuckDuckGo;
@@ -259,5 +263,6 @@ mod tests {
         assert_eq!(value.theme, Theme::Light);
         assert_eq!(value.zoom, 1.2);
         assert!(value.sidebar_enabled);
+        assert!(value.password_save_prompt_enabled);
     }
 }

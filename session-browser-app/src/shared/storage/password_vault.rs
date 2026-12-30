@@ -4,11 +4,13 @@ use session_browser_core::data::{
     PasswordVaultError, PasswordVaultPassword, VaultImportReport, MAX_PASSWORD_VAULT_BYTES,
 };
 use arboard::Clipboard;
+use rand::{rngs::OsRng, RngCore};
 use std::{
     error::Error,
     fs,
     io,
     path::{Path, PathBuf},
+    collections::HashMap,
     sync::{Arc, Mutex, Weak},
     thread,
     time::{Duration, Instant},
@@ -17,6 +19,7 @@ use zeroize::Zeroizing;
 
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(10 * 60);
 const AUTO_LOCK_POLL: Duration = Duration::from_secs(5);
+const PASSWORD_CANDIDATE_TTL: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PasswordVaultStatus {
@@ -27,12 +30,23 @@ pub struct PasswordVaultStatus {
     pub auto_lock_minutes: u8,
 }
 
+struct PendingPasswordCandidate {
+    tab_id: String,
+    origin: String,
+    title: String,
+    username: String,
+    password: Zeroizing<String>,
+    created_at: Instant,
+    prompted: bool,
+}
+
 struct VaultRuntime {
     vault: Option<PasswordVault>,
     last_activity: Option<Instant>,
     clipboard_generation: u64,
     clipboard: Option<Clipboard>,
     copied_password: Option<Zeroizing<String>>,
+    pending_candidates: HashMap<String, PendingPasswordCandidate>,
 }
 
 /// Application-facing vault service. It writes only the encrypted envelope;
@@ -57,6 +71,7 @@ impl PasswordVaultStore {
             clipboard_generation: 0,
             clipboard: None,
             copied_password: None,
+            pending_candidates: HashMap::new(),
         }));
         start_auto_lock_worker(Arc::downgrade(&runtime));
         Self {
@@ -120,8 +135,132 @@ impl PasswordVaultStore {
         runtime.vault.take();
         runtime.last_activity = None;
         clear_vault_clipboard(&mut runtime);
+        runtime.pending_candidates.clear();
         drop(runtime);
         self.status()
+    }
+
+    /// Keep a submitted login candidate only in memory. A random one-time token
+    /// binds it to the originating tab and exact website origin. No prompt is
+    /// created unless the vault is already unlocked.
+    pub fn remember_password_candidate(
+        &self,
+        tab_id: &str,
+        origin: &str,
+        title: &str,
+        username: &str,
+        password: &str,
+    ) -> Option<String> {
+        if tab_id.is_empty()
+            || username.is_empty()
+            || username.chars().count() > 254
+            || password.is_empty()
+            || password.chars().count() > 4096
+        {
+            return None;
+        }
+        let origin = session_browser_core::data::password_vault::normalize_origin(origin).ok()?;
+        let title = title.chars().filter(|ch| !ch.is_control()).take(120).collect::<String>();
+        let mut runtime = self.runtime.lock().ok()?;
+        expire_if_idle(&mut runtime);
+        purge_expired_candidates(&mut runtime);
+        runtime.vault.as_ref()?;
+        runtime.pending_candidates.retain(|_, candidate| candidate.tab_id != tab_id);
+        if runtime.pending_candidates.len() >= 64 {
+            if let Some(oldest) = runtime.pending_candidates.iter()
+                .min_by_key(|(_, candidate)| candidate.created_at)
+                .map(|(token, _)| token.clone())
+            {
+                runtime.pending_candidates.remove(&oldest);
+            }
+        }
+
+        let token = new_candidate_token();
+        runtime.pending_candidates.insert(token.clone(), PendingPasswordCandidate {
+            tab_id: tab_id.to_owned(),
+            origin,
+            title,
+            username: username.to_owned(),
+            password: Zeroizing::new(password.to_owned()),
+            created_at: Instant::now(),
+            prompted: false,
+        });
+        runtime.last_activity = Some(Instant::now());
+        Some(token)
+    }
+
+    /// Return one prompt's public metadata once. The secret itself never leaves
+    /// the vault service until the user explicitly accepts the prompt.
+    pub fn pending_password_candidate_prompt(
+        &self,
+        tab_id: &str,
+        origin: &str,
+    ) -> Option<(String, String)> {
+        let origin = session_browser_core::data::password_vault::normalize_origin(origin).ok()?;
+        let mut runtime = self.runtime.lock().ok()?;
+        expire_if_idle(&mut runtime);
+        purge_expired_candidates(&mut runtime);
+        runtime.vault.as_ref()?;
+        let (token, candidate) = runtime.pending_candidates.iter_mut()
+            .filter(|(_, candidate)| {
+                candidate.tab_id == tab_id && candidate.origin == origin && !candidate.prompted
+            })
+            .max_by_key(|(_, candidate)| candidate.created_at)?;
+        candidate.prompted = true;
+        Some((token.clone(), candidate.username.clone()))
+    }
+
+    /// Persist a submitted credential only after a user-gesture confirmation
+    /// from the same tab and origin. The pending copy is consumed on success.
+    pub fn save_pending_password_candidate(
+        &self,
+        token: &str,
+        tab_id: &str,
+        origin: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        let origin = session_browser_core::data::password_vault::normalize_origin(origin)?;
+        let mut runtime = self.lock_runtime()?;
+        touch_unlocked(&mut runtime)?;
+        purge_expired_candidates(&mut runtime);
+        let candidate = runtime.pending_candidates.get(token)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "password prompt expired"))?;
+        if candidate.tab_id != tab_id || candidate.origin != origin || !candidate.prompted {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "password prompt origin mismatch").into());
+        }
+        let origin = candidate.origin.clone();
+        let title = candidate.title.clone();
+        let username = candidate.username.clone();
+        let password = Zeroizing::new(candidate.password.as_str().to_owned());
+        let vault = runtime.vault.as_mut()
+            .expect("touch_unlocked guarantees an open vault");
+        vault.upsert(None, &origin, &title, &username, Some(password.as_str()))?;
+        persist_envelope(&self.file, vault)?;
+        runtime.pending_candidates.remove(token);
+        runtime.last_activity = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Dismiss a one-time prompt without saving or disclosing the candidate.
+    pub fn dismiss_password_candidate(
+        &self,
+        token: &str,
+        tab_id: &str,
+        origin: &str,
+    ) -> bool {
+        let Ok(origin) = session_browser_core::data::password_vault::normalize_origin(origin) else {
+            return false;
+        };
+        let Ok(mut runtime) = self.runtime.lock() else {
+            return false;
+        };
+        purge_expired_candidates(&mut runtime);
+        let matches = runtime.pending_candidates.get(token).is_some_and(|candidate| {
+            candidate.tab_id == tab_id && candidate.origin == origin && candidate.prompted
+        });
+        if matches {
+            runtime.pending_candidates.remove(token);
+        }
+        matches
     }
 
     /// Copy one revealed password to the OS clipboard. The value is cleared
@@ -269,6 +408,18 @@ fn touch_unlocked(runtime: &mut VaultRuntime) -> Result<(), PasswordVaultError> 
     Ok(())
 }
 
+fn new_candidate_token() -> String {
+    let mut bytes = [0u8; 24];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn purge_expired_candidates(runtime: &mut VaultRuntime) {
+    runtime.pending_candidates.retain(|_, candidate| {
+        candidate.created_at.elapsed() < PASSWORD_CANDIDATE_TTL
+    });
+}
+
 fn expire_if_idle(runtime: &mut VaultRuntime) {
     if runtime
         .last_activity
@@ -277,6 +428,7 @@ fn expire_if_idle(runtime: &mut VaultRuntime) {
         runtime.vault.take();
         runtime.last_activity = None;
         clear_vault_clipboard(runtime);
+        runtime.pending_candidates.clear();
     }
 }
 
@@ -317,6 +469,7 @@ fn start_auto_lock_worker(runtime: Weak<Mutex<VaultRuntime>>) {
                 break;
             };
             expire_if_idle(&mut state);
+            purge_expired_candidates(&mut state);
         });
 }
 
@@ -349,6 +502,34 @@ mod tests {
         assert!(clipboard_contains_our_secret("password-a", "password-a"));
         assert!(!clipboard_contains_our_secret("user-copied-text", "password-a"));
         assert!(!clipboard_contains_our_secret("", "password-a"));
+    }
+
+    #[test]
+    fn submitted_password_candidate_requires_origin_bound_one_time_confirmation() {
+        let (file, directory) = temp_file();
+        let store = PasswordVaultStore::new(&file);
+        store.setup("a-long-master-password").unwrap();
+        let token = store.remember_password_candidate(
+            "tab_one",
+            "https://example.com/login",
+            "Example",
+            "alice",
+            "submitted-secret",
+        ).unwrap();
+        assert_eq!(
+            store.pending_password_candidate_prompt("tab_one", "https://example.com/").unwrap(),
+            (token.clone(), "alice".to_owned())
+        );
+        assert!(store.pending_password_candidate_prompt("tab_one", "https://example.com/").is_none());
+        assert!(store.save_pending_password_candidate(&token, "tab_other", "https://example.com").is_err());
+        assert!(store.save_pending_password_candidate(&token, "tab_one", "https://attacker.example").is_err());
+        store.save_pending_password_candidate(&token, "tab_one", "https://example.com").unwrap();
+        let entries = store.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(store.reveal_password(&entries[0].id).unwrap().expose(), "submitted-secret");
+        assert!(!store.dismiss_password_candidate(&token, "tab_one", "https://example.com"));
+        drop(store);
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
