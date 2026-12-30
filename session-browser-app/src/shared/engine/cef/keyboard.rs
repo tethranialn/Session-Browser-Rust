@@ -246,11 +246,21 @@ fn load_internal_page(
     }
 }
 
-fn zoom_page(browser: &Browser, command: ZoomCommand) {
-    if let Some(host) = browser.host() {
-        if host.can_zoom(command) != 0 {
-            host.zoom(command);
-        }
+fn zoom_page(
+    browser: &Browser,
+    inner: &Arc<Mutex<SessionHandler>>,
+    command: ZoomCommand,
+) {
+    let Some(host) = browser.host() else {
+        return;
+    };
+    if host.can_zoom(command) == 0 {
+        return;
+    }
+    host.zoom(command);
+    let level = host.zoom_level();
+    if let Ok(mut inner) = inner.lock() {
+        inner.set_global_zoom_level(level);
     }
 }
 
@@ -336,9 +346,9 @@ wrap_input_handler! {
                 }
                 BrowserShortcut::Reload => browser.reload(),
                 BrowserShortcut::ReloadWithoutCache => browser.reload_ignore_cache(),
-                BrowserShortcut::ZoomIn => zoom_page(browser, ZoomCommand::IN),
-                BrowserShortcut::ZoomOut => zoom_page(browser, ZoomCommand::OUT),
-                BrowserShortcut::ZoomReset => zoom_page(browser, ZoomCommand::RESET),
+                BrowserShortcut::ZoomIn => zoom_page(browser, &self.inner, ZoomCommand::IN),
+                BrowserShortcut::ZoomOut => zoom_page(browser, &self.inner, ZoomCommand::OUT),
+                BrowserShortcut::ZoomReset => zoom_page(browser, &self.inner, ZoomCommand::RESET),
                 BrowserShortcut::Print => {
                     if let Some(host) = browser.host() {
                         host.print();

@@ -4,6 +4,14 @@ use super::{
 };
 use crate::shared::{sessions::SessionContext, ui::branding};
 use session_browser_core::data::DownloadRecord;
+
+fn zoom_ratio_to_level(ratio: f32) -> f64 {
+    f64::from(ratio.clamp(0.5, 3.0)).log(1.2)
+}
+
+fn zoom_level_to_ratio(level: f64) -> f32 {
+    1.2_f64.powf(level).clamp(0.5, 3.0) as f32
+}
 use cef::*;
 use std::{
     collections::HashMap,
@@ -231,6 +239,17 @@ impl SessionHandler {
             }
         );
 
+        // Apply the persisted browser-wide zoom to every newly created window.
+        let zoom_ratio = self
+            .session_context
+            .lock()
+            .ok()
+            .and_then(|context| context.as_ref().map(|context| context.settings().zoom))
+            .unwrap_or(1.0);
+        if let Some(host) = browser.host() {
+            host.set_zoom_level(zoom_ratio_to_level(zoom_ratio));
+        }
+
         // Add to the list of existing browsers.
         self.browser_list.push(browser);
     }
@@ -417,7 +436,52 @@ impl SessionHandler {
         }
     }
 
+    /// Persist one CEF zoom level and apply it to every open browser window.
+    pub(super) fn set_global_zoom_level(&mut self, level: f64) {
+        self.set_global_zoom_ratio(zoom_level_to_ratio(level));
+    }
+
+    /// Apply a browser-wide zoom factor to all currently open CEF browsers.
+    pub(super) fn set_global_zoom_ratio(&mut self, ratio: f32) {
+        let ratio = ratio.clamp(0.5, 3.0);
+        let level = zoom_ratio_to_level(ratio);
+        for browser in &self.browser_list {
+            if let Some(host) = browser.host() {
+                host.set_zoom_level(level);
+            }
+        }
+
+        if let Ok(mut context) = self.session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                context.settings_mut().zoom = ratio;
+                if let Err(error) = context.save() {
+                    eprintln!("Failed to persist browser zoom setting: {error}");
+                }
+            }
+        }
+    }
+
     pub fn is_closing(&self) -> bool {
         self.is_closing
+    }
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn zoom_level_conversion_round_trips_supported_values() {
+        for ratio in [0.5_f32, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let level = zoom_ratio_to_level(ratio);
+            assert!((zoom_level_to_ratio(level) - ratio).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn zoom_level_conversion_clamps_out_of_range_values() {
+        assert_eq!(zoom_level_to_ratio(-100.0), 0.5);
+        assert_eq!(zoom_level_to_ratio(100.0), 3.0);
+        assert_eq!(zoom_ratio_to_level(0.1), zoom_ratio_to_level(0.5));
+        assert_eq!(zoom_ratio_to_level(5.0), zoom_ratio_to_level(3.0));
     }
 }

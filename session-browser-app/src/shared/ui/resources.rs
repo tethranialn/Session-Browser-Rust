@@ -356,6 +356,23 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
         })
         .collect::<String>();
 
+    let zoom_options = [
+        (0.5_f32, "50%", "0_5"),
+        (0.75, "75%", "0_75"),
+        (0.9, "90%", "0_9"),
+        (1.0, "100%", "1_0"),
+        (1.1, "110%", "1_1"),
+        (1.25, "125%", "1_25"),
+        (1.5, "150%", "1_5"),
+        (1.75, "175%", "1_75"),
+        (2.0, "200%", "2_0"),
+    ]
+    .iter()
+    .map(|(zoom, label, slug)| {
+        setting_option("zoom", slug, label, (settings.zoom - *zoom).abs() < 0.01)
+    })
+    .collect::<String>();
+
     let width_options = [280u16, 320, 380, 460, 560, 680]
         .iter()
         .map(|width| {
@@ -411,6 +428,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 <div class="setting"><span class="label">Поисковая система</span><div class="options">{search_provider_options}</div></div>
 </section>
 <section><h2>Интерфейс</h2>{boolean_options}
+<div class="setting"><span class="label">Масштаб страниц</span><div class="options">{zoom_options}</div></div>
 <div class="setting"><span class="label">Ширина боковой панели</span><div class="options">{width_options}</div></div>
 <div class="setting"><span class="label">Разделение боковой панели</span><div class="options">{split_options}</div></div>
 </section>
@@ -914,6 +932,19 @@ mod tests {
             let private = start_page_html(&library, false, provider);
             assert!(private.contains("История скрыта в анонимной вкладке"));
         }
+    }
+
+    #[test]
+    fn settings_page_exposes_supported_global_zoom_levels() {
+        let mut settings = BrowserSettings::default();
+        settings.zoom = 1.25;
+        let html = settings_page_html(&settings);
+
+        assert!(html.contains("Масштаб страниц"));
+        assert!(html.contains("settings/set/zoom/0_5"));
+        assert!(html.contains("settings/set/zoom/1_25"));
+        assert!(html.contains("settings/set/zoom/2_0"));
+        assert!(html.contains("settings/set/zoom/1_25\">125%</a>"));
     }
 
     #[test]

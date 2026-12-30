@@ -298,7 +298,12 @@ wrap_request_handler! {
                     })
                 });
                 if source_is_registered {
-                    match apply_settings_action(&self.session_context, &self.tab_id, action) {
+                    match apply_settings_action(
+                        &self.session_context,
+                        &self.inner,
+                        &self.tab_id,
+                        action,
+                    ) {
                         Ok(page_url) => {
                             if let Ok(mut pages) = self.internal_pages.lock() {
                                 if pages.len() >= 8 && !pages.contains(&page_url) {
@@ -885,6 +890,14 @@ mod download_action_tests {
             parse_settings_action("https://session-browser.invalid/settings/set/split-ratio/0_6"),
             Some(SettingsAction::SplitRatio(0.6))
         );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/zoom/1_25"),
+            Some(SettingsAction::Zoom(1.25))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/zoom/9_0"),
+            None
+        );
 
         for invalid in [
             "https://session-browser.invalid/settings/set/theme/system/extra",
@@ -894,6 +907,7 @@ mod download_action_tests {
             "https://session-browser.invalid/settings/set/auto-suspend-minutes/1",
             "https://session-browser.invalid/settings/set/side-panel-width/9999",
             "https://session-browser.invalid/settings/set/split-ratio/NaN",
+            "https://session-browser.invalid/settings/set/zoom/4_0",
             "https://evil.invalid/settings/set/theme/dark",
         ] {
             assert!(parse_settings_action(invalid).is_none());
@@ -1259,6 +1273,7 @@ enum SettingsAction {
     AutoSuspendMinutes(u16),
     SidePanelWidth(u16),
     SplitRatio(f32),
+    Zoom(f32),
 }
 
 fn parse_settings_action(url: &str) -> Option<SettingsAction> {
@@ -1316,6 +1331,18 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
             "0_6" => Some(SettingsAction::SplitRatio(0.6)),
             _ => None,
         },
+        "zoom" => match value {
+            "0_5" => Some(SettingsAction::Zoom(0.5)),
+            "0_75" => Some(SettingsAction::Zoom(0.75)),
+            "0_9" => Some(SettingsAction::Zoom(0.9)),
+            "1_0" => Some(SettingsAction::Zoom(1.0)),
+            "1_1" => Some(SettingsAction::Zoom(1.1)),
+            "1_25" => Some(SettingsAction::Zoom(1.25)),
+            "1_5" => Some(SettingsAction::Zoom(1.5)),
+            "1_75" => Some(SettingsAction::Zoom(1.75)),
+            "2_0" => Some(SettingsAction::Zoom(2.0)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1330,6 +1357,7 @@ fn parse_bool(value: &str) -> Option<bool> {
 
 fn apply_settings_action(
     session_context: &Arc<Mutex<Option<SessionContext>>>,
+    inner: &Arc<Mutex<SessionHandler>>,
     tab_id: &str,
     action: SettingsAction,
 ) -> Result<String, Box<dyn Error>> {
@@ -1368,9 +1396,19 @@ fn apply_settings_action(
         SettingsAction::AutoSuspendMinutes(minutes) => settings.auto_suspend_minutes = minutes,
         SettingsAction::SidePanelWidth(width) => settings.side_panel_width = width,
         SettingsAction::SplitRatio(ratio) => settings.split_ratio = ratio,
+        SettingsAction::Zoom(zoom) => settings.zoom = zoom,
     }
+    let zoom = context.settings().zoom;
     context.save()?;
-    Ok(resources::settings_page_url(context.settings()))
+    let page_url = resources::settings_page_url(context.settings());
+    drop(guard);
+
+    if matches!(action, SettingsAction::Zoom(_)) {
+        if let Ok(mut inner) = inner.lock() {
+            inner.set_global_zoom_ratio(zoom);
+        }
+    }
+    Ok(page_url)
 }
 
 #[derive(Debug, Eq, PartialEq)]
