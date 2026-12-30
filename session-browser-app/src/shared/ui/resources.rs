@@ -596,16 +596,16 @@ fn render_download(record: &DownloadRecord) -> String {
     let id = escape_html(&record.id);
     let actions = match record.status {
         DownloadStatus::Completed => format!(
-            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/open/{id}\\">Открыть файл</a><a href=\\"https://session-browser.invalid/downloads/reveal/{id}\\">Показать в папке</a><a href=\\"https://session-browser.invalid/downloads/remove/{id}\\">Убрать из списка</a></div>"
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/open/{id}\">Открыть файл</a><a href=\"https://session-browser.invalid/downloads/reveal/{id}\">Показать в папке</a><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
         ),
         DownloadStatus::Failed | DownloadStatus::Cancelled => format!(
-            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/remove/{id}\\">Убрать из списка</a></div>"
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
         ),
         DownloadStatus::InProgress => format!(
-            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/pause/{id}\\">Пауза</a><a href=\\"https://session-browser.invalid/downloads/cancel/{id}\\">Отменить</a></div>"
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/pause/{id}\">Пауза</a><a href=\"https://session-browser.invalid/downloads/cancel/{id}\">Отменить</a></div>"
         ),
         DownloadStatus::Paused => format!(
-            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/resume/{id}\\">Продолжить</a><a href=\\"https://session-browser.invalid/downloads/cancel/{id}\\">Отменить</a></div>"
+            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/resume/{id}\">Продолжить</a><a href=\"https://session-browser.invalid/downloads/cancel/{id}\">Отменить</a></div>"
         ),
     };
 
