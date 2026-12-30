@@ -14,6 +14,8 @@ pub struct WorkspaceTab {
     /// Tabs are restored dormant; an absent URL means no page has been activated yet.
     pub url: Option<String>,
     pub title: String,
+    /// Pinned tabs stay at the start of their group.
+    pub pinned: bool,
 }
 
 /// Persistable tab metadata. Anonymous tabs cannot be represented by this type.
@@ -23,4 +25,7 @@ pub struct WorkspaceTabSnapshot {
     pub id: String,
     pub url: Option<String>,
     pub title: String,
+    /// Older workspace snapshots omit pinned state and restore tabs as unpinned.
+    #[serde(default)]
+    pub pinned: bool,
 }

@@ -13,6 +13,7 @@ pub struct TabStripItem {
     pub url: Option<String>,
     pub active: bool,
     pub anonymous: bool,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -32,6 +33,7 @@ impl TabStripModel {
                 url: tab.url.clone(),
                 active: active == Some(tab.identity.id.as_str()),
                 anonymous: tab.identity.anonymous,
+                pinned: tab.pinned,
             })
         }).collect();
         Self { items }
@@ -80,6 +82,7 @@ mod tests {
         assert!(model.items[0].url.as_deref() == Some("https://example.com"));
         assert!(!model.items[0].anonymous);
         assert!(model.items[1].anonymous && model.items[1].active);
+        assert!(!model.items[0].pinned && !model.items[1].pinned);
     }
 
     #[test]

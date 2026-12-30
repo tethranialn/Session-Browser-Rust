@@ -36,6 +36,7 @@ const MENU_COPY_IMAGE_ADDRESS: i32 = 8_112;
 const MENU_CLEAR_SITE_DATA: i32 = 8_113;
 const MENU_SITE_PERMISSIONS: i32 = 8_114;
 const MENU_TOGGLE_MUTE: i32 = 8_115;
+const MENU_TOGGLE_PIN: i32 = 8_116;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -200,11 +201,23 @@ wrap_context_menu_handler! {
                     "Отключить звук вкладки"
                 },
             );
+            let pinned = self
+                .session_context
+                .lock()
+                .ok()
+                .and_then(|context| context.as_ref().map(|context| context.is_tab_pinned(&self.tab_id)))
+                .unwrap_or(false);
+            let pin_label = CefString::from(if pinned {
+                "Открепить вкладку"
+            } else {
+                "Закрепить вкладку"
+            });
 
             model.add_item(MENU_BACK, Some(&back_label));
             model.add_item(MENU_FORWARD, Some(&forward_label));
             model.add_item(MENU_RELOAD, Some(&reload_label));
             model.add_item(MENU_TOGGLE_MUTE, Some(&mute_label));
+            model.add_item(MENU_TOGGLE_PIN, Some(&pin_label));
             model.add_separator();
             model.add_item(MENU_PRINT, Some(&print_label));
             model.add_item(MENU_BOOKMARK, Some(&bookmark_label));
@@ -319,6 +332,19 @@ wrap_context_menu_handler! {
                     if let Some(host) = browser.and_then(|browser| browser.host()) {
                         let muted = host.is_audio_muted() != 0;
                         host.set_audio_muted(if muted { 0 } else { 1 });
+                    }
+                    1
+                }
+                MENU_TOGGLE_PIN => {
+                    let Ok(mut context) = self.session_context.lock() else {
+                        return 1;
+                    };
+                    let Some(context) = context.as_mut() else {
+                        return 1;
+                    };
+                    let pinned = context.is_tab_pinned(&self.tab_id);
+                    if let Err(error) = context.set_tab_pinned(&self.tab_id, !pinned) {
+                        eprintln!("Could not change pinned-tab state: {error}");
                     }
                     1
                 }
@@ -590,6 +616,7 @@ mod tests {
             MENU_CLEAR_SITE_DATA,
             MENU_SITE_PERMISSIONS,
             MENU_TOGGLE_MUTE,
+            MENU_TOGGLE_PIN,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
@@ -604,11 +631,14 @@ mod tests {
             MENU_OPEN_LINK_PRIVATE_WINDOW, MENU_DOWNLOAD_IMAGE, MENU_COPY_PAGE_ADDRESS,
             MENU_COPY_LINK_ADDRESS, MENU_COPY_IMAGE_ADDRESS, MENU_CLEAR_SITE_DATA,
             MENU_SITE_PERMISSIONS,
+            MENU_TOGGLE_MUTE,
+            MENU_TOGGLE_PIN,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
         assert_eq!(MENU_SITE_PERMISSIONS, 8_114);
         assert_eq!(MENU_TOGGLE_MUTE, 8_115);
+        assert_eq!(MENU_TOGGLE_PIN, 8_116);
     }
 
     #[test]

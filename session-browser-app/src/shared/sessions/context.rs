@@ -314,6 +314,16 @@ impl SessionContext {
         self.save()
     }
 
+    /// Persist pin state and group-relative position for a browser tab.
+    pub fn set_tab_pinned(&mut self, tab_id: &str, pinned: bool) -> Result<(), Box<dyn Error>> {
+        self.workspace.set_tab_pinned(tab_id, pinned)?;
+        self.save()
+    }
+
+    pub fn is_tab_pinned(&self, tab_id: &str) -> bool {
+        self.workspace.tab(tab_id).is_some_and(|tab| tab.pinned)
+    }
+
     pub fn update_tab_navigation(
         &mut self,
         tab_id: &str,

@@ -7,7 +7,7 @@ use crate::{
     profile_for_tab,
     tabs::{
         groups::{GroupKind, GroupRef, WorkspaceGroup, WorkspaceGroupSnapshot},
-        snapshot::{WorkspaceSnapshot, WORKSPACE_SNAPSHOT_VERSION},
+        snapshot::{WorkspaceSnapshot, PREVIOUS_WORKSPACE_SNAPSHOT_VERSION, WORKSPACE_SNAPSHOT_VERSION},
         tab::{TabRef, WorkspaceTab, WorkspaceTabSnapshot},
     },
     IdentityError, ProfileIdentity,
@@ -176,6 +176,7 @@ impl BrowserWorkspace {
             },
             url: None,
             title: "New tab".to_owned(),
+            pinned: false,
         });
 
         if self.active_tab_id.is_none() {
@@ -190,6 +191,24 @@ impl BrowserWorkspace {
             return Err(WorkspaceError::TabNotFound);
         }
         self.active_tab_id = Some(tab_id.to_owned());
+        Ok(())
+    }
+
+    /// Pin or unpin a tab. Pinned tabs move before unpinned tabs, while the
+    /// order inside each section remains stable.
+    pub fn set_tab_pinned(&mut self, tab_id: &str, pinned: bool) -> Result<(), WorkspaceError> {
+        let group = self
+            .groups
+            .iter_mut()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .ok_or(WorkspaceError::TabNotFound)?;
+        let tab = group
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.identity.id == tab_id)
+            .ok_or(WorkspaceError::TabNotFound)?;
+        tab.pinned = pinned;
+        group.tabs.sort_by_key(|tab| !tab.pinned);
         Ok(())
     }
 
@@ -426,6 +445,7 @@ impl BrowserWorkspace {
                             id: tab.identity.id.clone(),
                             url: tab.url.clone(),
                             title: tab.title.clone(),
+                            pinned: tab.pinned,
                         })
                         .collect(),
                 })
@@ -439,7 +459,10 @@ impl BrowserWorkspace {
     /// constructors used for live workspace operations. No profile directories
     /// or CEF contexts are created by this method.
     pub fn restore_snapshot(snapshot: WorkspaceSnapshot) -> Result<Self, WorkspaceError> {
-        if snapshot.schema_version != WORKSPACE_SNAPSHOT_VERSION {
+        if !matches!(
+            snapshot.schema_version,
+            PREVIOUS_WORKSPACE_SNAPSHOT_VERSION | WORKSPACE_SNAPSHOT_VERSION
+        ) {
             return Err(WorkspaceError::UnsupportedSnapshotVersion);
         }
 
@@ -458,6 +481,7 @@ impl BrowserWorkspace {
                 let tab_id = tab.id;
                 workspace.create_tab(&group_id, tab_id.clone(), false)?;
                 workspace.update_tab_navigation(&tab_id, tab.url, tab.title)?;
+                workspace.set_tab_pinned(&tab_id, tab.pinned)?;
             }
         }
 
@@ -632,6 +656,76 @@ mod tests {
                 .map(|tab| tab.identity.id.as_str())
                 .collect::<Vec<_>>(),
             ["tab_one", "tab_two"]
+        );
+    }
+
+    #[test]
+    fn pinned_tabs_move_to_group_front_and_round_trip() {
+        let mut workspace = BrowserWorkspace::default();
+        workspace
+            .create_group("group_main", GroupKind::NormalBrowser, None)
+            .unwrap();
+        for id in ["tab_one", "tab_two", "tab_three", "tab_four"] {
+            workspace.create_tab("group_main", id, false).unwrap();
+        }
+        workspace.select_tab("tab_three").unwrap();
+        workspace.set_tab_pinned("tab_three", true).unwrap();
+        workspace.set_tab_pinned("tab_four", true).unwrap();
+        workspace.set_tab_pinned("tab_three", false).unwrap();
+
+        let order = workspace.groups()[0]
+            .tabs
+            .iter()
+            .map(|tab| (tab.identity.id.as_str(), tab.pinned))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                ("tab_four", true),
+                ("tab_one", false),
+                ("tab_two", false),
+                ("tab_three", false)
+            ]
+        );
+        assert_eq!(workspace.active_tab_id(), Some("tab_three"));
+
+        let snapshot = workspace.snapshot_for_persistence();
+        assert_eq!(snapshot.schema_version, WORKSPACE_SNAPSHOT_VERSION);
+        assert!(snapshot.groups[0].tabs[0].pinned);
+        let restored = BrowserWorkspace::restore_snapshot(snapshot).unwrap();
+        assert_eq!(
+            restored.groups()[0]
+                .tabs
+                .iter()
+                .map(|tab| (tab.identity.id.as_str(), tab.pinned))
+                .collect::<Vec<_>>(),
+            order
+        );
+    }
+
+    #[test]
+    fn version_one_snapshots_restore_legacy_tabs_as_unpinned() {
+        let snapshot: WorkspaceSnapshot = serde_json::from_str(
+            r#"{
+                "schema_version": 1,
+                "groups": [{
+                    "id": "group_main",
+                    "kind": "normal_browser",
+                    "domain": null,
+                    "tabs": [{
+                        "id": "tab_one",
+                        "url": "https://example.com/",
+                        "title": "Example"
+                    }]
+                }]
+            }"#,
+        )
+        .unwrap();
+        let restored = BrowserWorkspace::restore_snapshot(snapshot).unwrap();
+        assert!(!restored.tab("tab_one").unwrap().pinned);
+        assert_eq!(
+            restored.snapshot_for_persistence().schema_version,
+            WORKSPACE_SNAPSHOT_VERSION
         );
     }
 
