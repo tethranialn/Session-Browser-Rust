@@ -586,14 +586,22 @@ impl SessionContext {
         tab_id: &str,
         origin: &str,
     ) -> Result<usize, Box<dyn Error>> {
-        let group_id = self
+        let group = self
             .workspace
             .groups()
             .iter()
             .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
-            .map(|group| group.id.clone())
             .ok_or(WorkspaceError::TabNotFound)?;
-        let session_key = format!("psb_group_{group_id}");
+        let is_anonymous = self.is_anonymous_tab(tab_id);
+        if is_anonymous {
+            return Ok(0);
+        }
+        // Keep this key in sync with permission_session_keys(): normal groups
+        // share one group scope, isolated groups are scoped per tab/profile.
+        let session_key = match group.kind {
+            session_browser_core::GroupKind::NormalBrowser => format!("psb_{}", group.id),
+            session_browser_core::GroupKind::Isolated => format!("psb_{tab_id}"),
+        };
         let removed = self.persisted_state.permissions.remove_origin(&session_key, origin);
         if removed > 0 {
             self.save()?;
