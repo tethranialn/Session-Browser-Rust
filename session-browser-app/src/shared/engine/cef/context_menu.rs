@@ -1,7 +1,7 @@
 //! Native page and link context-menu commands for the CEF browser.
 use cef::*;
 use crate::shared::{
-    application::open_new_browser_window_at_url,
+    application::{open_isolated_group_window, open_new_browser_window_at_url},
     engine::cef::SessionHandler,
     sessions::SessionContext,
     ui::{resources, toolbar::search_url_with_provider},
@@ -38,6 +38,8 @@ const MENU_SITE_PERMISSIONS: i32 = 8_114;
 const MENU_TOGGLE_MUTE: i32 = 8_115;
 const MENU_TOGGLE_PIN: i32 = 8_116;
 const MENU_DUPLICATE_TAB: i32 = 8_117;
+const MENU_OPEN_LINK_ISOLATED_GROUP: i32 = 8_118;
+const MENU_OPEN_PAGE_ISOLATED_GROUP: i32 = 8_119;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -256,15 +258,18 @@ wrap_context_menu_handler! {
                 let open_link_label = CefString::from("Открыть ссылку в новом окне");
                 let open_private_link_label = CefString::from("Открыть ссылку в анонимном окне");
                 let copy_link_label = CefString::from("Копировать ссылку");
+                let isolated_link_label = CefString::from("Открыть ссылку в изолированной группе");
                 model.add_separator();
                 model.add_item(MENU_COPY_LINK_ADDRESS, Some(&copy_link_label));
                 model.add_item(MENU_OPEN_LINK_WINDOW, Some(&open_link_label));
                 model.add_item(MENU_OPEN_LINK_PRIVATE_WINDOW, Some(&open_private_link_label));
+                model.add_item(MENU_OPEN_LINK_ISOLATED_GROUP, Some(&isolated_link_label));
                 model.add_item(MENU_DOWNLOAD_LINK, Some(&download_label));
                 let allowed = if allowed_group_url(&self.session_context, &self.tab_id, &link_url) { 1 } else { 0 };
                 model.set_enabled(MENU_COPY_LINK_ADDRESS, allowed);
                 model.set_enabled(MENU_OPEN_LINK_WINDOW, allowed);
                 model.set_enabled(MENU_OPEN_LINK_PRIVATE_WINDOW, allowed);
+                model.set_enabled(MENU_OPEN_LINK_ISOLATED_GROUP, allowed);
                 model.set_enabled(MENU_DOWNLOAD_LINK, allowed);
             }
 
@@ -279,8 +284,10 @@ wrap_context_menu_handler! {
             }
             if allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
                 let copy_page_label = CefString::from("Копировать адрес страницы");
+                let isolated_page_label = CefString::from("Открыть страницу в изолированной группе");
                 model.add_separator();
                 model.add_item(MENU_DUPLICATE_TAB, Some(&duplicate_label));
+                model.add_item(MENU_OPEN_PAGE_ISOLATED_GROUP, Some(&isolated_page_label));
                 model.add_item(MENU_COPY_PAGE_ADDRESS, Some(&copy_page_label));
             }
 
@@ -452,6 +459,48 @@ wrap_context_menu_handler! {
                         let script = CefString::from(script.as_str());
                         let source = CefString::from("https://session-browser.invalid/clear-site-data-confirmation");
                         frame.execute_java_script(Some(&script), Some(&source), 0);
+                    }
+                    1
+                }
+                MENU_OPEN_LINK_ISOLATED_GROUP => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.link_url()).to_string();
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    if let Some(host) = browser.host() {
+                        open_isolated_group_window(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            host.runtime_style(),
+                            &url,
+                        );
+                    }
+                    1
+                }
+                MENU_OPEN_PAGE_ISOLATED_GROUP => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let url = CefString::from(&params.page_url()).to_string();
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &url) {
+                        return 1;
+                    }
+                    if let Some(host) = browser.host() {
+                        open_isolated_group_window(
+                            self.session_context.clone(),
+                            self.inner.clone(),
+                            host.runtime_style(),
+                            &url,
+                        );
                     }
                     1
                 }
@@ -668,6 +717,11 @@ mod tests {
             MENU_TOGGLE_MUTE,
             MENU_TOGGLE_PIN,
             MENU_DUPLICATE_TAB,
+            MENU_OPEN_LINK_ISOLATED_GROUP,
+            MENU_OPEN_PAGE_ISOLATED_GROUP,
+            MENU_DUPLICATE_TAB,
+            MENU_OPEN_LINK_ISOLATED_GROUP,
+            MENU_OPEN_PAGE_ISOLATED_GROUP,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
@@ -691,6 +745,8 @@ mod tests {
         assert_eq!(MENU_TOGGLE_MUTE, 8_115);
         assert_eq!(MENU_TOGGLE_PIN, 8_116);
         assert_eq!(MENU_DUPLICATE_TAB, 8_117);
+        assert_eq!(MENU_OPEN_LINK_ISOLATED_GROUP, 8_118);
+        assert_eq!(MENU_OPEN_PAGE_ISOLATED_GROUP, 8_119);
     }
 
     #[test]
