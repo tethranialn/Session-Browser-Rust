@@ -43,6 +43,7 @@ enum BrowserShortcut {
     ViewSource,
     NewWindow,
     NewPrivateWindow,
+    NewTab,
     ReopenClosedTab,
     StopLoading,
     CloseWindow,
@@ -84,6 +85,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         87 if primary && shift => Some(BrowserShortcut::CloseAllWindows), // Ctrl+Shift+W
         87 if primary => Some(BrowserShortcut::CloseWindow), // Ctrl+W
         84 if primary && shift => Some(BrowserShortcut::ReopenClosedTab), // Ctrl+Shift+T
+        84 if primary => Some(BrowserShortcut::NewTab), // Ctrl+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
@@ -262,6 +264,28 @@ wrap_input_handler! {
                         host.runtime_style(),
                         anonymous,
                     );
+                }
+                BrowserShortcut::NewTab => {
+                    let mut handled = false;
+                    if let Some(cell) = self.tab_state.upgrade() {
+                        if let Ok(mut slot) = cell.lock() {
+                            if let Some(state) = slot.as_mut() {
+                                state.create_new_tab();
+                                handled = true;
+                            }
+                        }
+                    }
+                    if !handled {
+                        if let Some(host) = browser.host() {
+                            open_new_browser_window(
+                                self.session_context.clone(),
+                                self.inner.clone(),
+                                &self.tab_id,
+                                host.runtime_style(),
+                                false,
+                            );
+                        }
+                    }
                 }
                 BrowserShortcut::ReopenClosedTab => {
                     let Some(host) = browser.host() else {
@@ -473,6 +497,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(84, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::ReopenClosedTab)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(84, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::NewTab)
         );
         assert_eq!(
             classify_shortcut(&key_event(78, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
