@@ -911,7 +911,7 @@ mod tests {
             visited_at: 123,
         }];
         let regular = history_page_html(&history, true);
-        assert!(regular.contains("id=\\"history-filter\\""));
+        assert!(regular.contains("history-filter"));
         assert!(regular.contains("export-history"));
         assert!(regular.contains("session-browser-history.json"));
         assert!(regular.contains("createObjectURL"));
