@@ -12,7 +12,10 @@ use crate::{
     },
     IdentityError, ProfileIdentity,
 };
-use std::{collections::{HashMap, HashSet}, fmt};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+};
 use url::Url;
 
 /// Current in-memory workspace. It does not write state to disk.
@@ -503,6 +506,15 @@ mod tests {
             .map(|tab| tab.id.as_str())
             .collect::<Vec<_>>();
         assert_eq!(saved_order, ["tab_three", "tab_one", "tab_two"]);
+        let restored = BrowserWorkspace::restore_snapshot(snapshot).unwrap();
+        assert_eq!(
+            restored.groups()[0]
+                .tabs
+                .iter()
+                .map(|tab| tab.identity.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tab_three", "tab_one", "tab_two"]
+        );
     }
 
     #[test]
