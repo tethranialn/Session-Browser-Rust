@@ -357,6 +357,22 @@ impl SessionContext {
     }
 
     /// Persist validated CEF download metadata in the application-owned library.
+    /// Persist the visible lifecycle state after a pause/resume/cancel command.
+    pub fn set_download_status(
+        &mut self,
+        id: &str,
+        status: session_browser_core::data::DownloadStatus,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut record = self.persisted_state.library.downloads.as_slice()
+            .iter()
+            .find(|record| record.id == id)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "download record was not found"))?;
+        record.status = status;
+        self.persisted_state.library.downloads.upsert(record).map_err(library_error)?;
+        self.save()
+    }
+
     pub fn record_download(&mut self, record: DownloadRecord) -> Result<(), Box<dyn Error>> {
         self.persisted_state
             .library

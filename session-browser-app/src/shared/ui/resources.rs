@@ -526,7 +526,10 @@ fn downloads_page_html(downloads: &[DownloadRecord], show_downloads: bool) -> St
             "<p class=\"empty\">Загрузки скрыты в анонимной вкладке.</p>".to_owned(),
         )
     } else {
-        let controls = if downloads.iter().any(|record| record.status != DownloadStatus::InProgress) {
+        let controls = if downloads.iter().any(|record| !matches!(
+            record.status,
+            DownloadStatus::InProgress | DownloadStatus::Paused
+        )) {
             r#"<nav class="actions"><a href="https://session-browser.invalid/downloads/clear/finished">Убрать завершённые из списка</a></nav>"#
         } else {
             ""
@@ -574,6 +577,7 @@ progress {{ width: 100%; height: 7px; margin-top: 12px; }}
 fn render_download(record: &DownloadRecord) -> String {
     let status = match record.status {
         DownloadStatus::InProgress => "Загружается",
+        DownloadStatus::Paused => "Приостановлено",
         DownloadStatus::Completed => "Завершено",
         DownloadStatus::Failed => "Ошибка",
         DownloadStatus::Cancelled => "Отменено",
@@ -581,7 +585,7 @@ fn render_download(record: &DownloadRecord) -> String {
     let received = format_bytes(record.received_bytes);
     let total = record.total_bytes.map(format_bytes).unwrap_or_else(|| "—".to_owned());
     let progress = record.progress().map(|value| (value * 100.0).round() as u32);
-    let progress_markup = if record.status == DownloadStatus::InProgress {
+    let progress_markup = if matches!(record.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
         match progress {
             Some(percent) => format!("<progress max=\"100\" value=\"{percent}\"></progress>"),
             None => "<progress></progress>".to_owned(),
@@ -592,12 +596,17 @@ fn render_download(record: &DownloadRecord) -> String {
     let id = escape_html(&record.id);
     let actions = match record.status {
         DownloadStatus::Completed => format!(
-            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/open/{id}\">Открыть файл</a><a href=\"https://session-browser.invalid/downloads/reveal/{id}\">Показать в папке</a><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
+            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/open/{id}\\">Открыть файл</a><a href=\\"https://session-browser.invalid/downloads/reveal/{id}\\">Показать в папке</a><a href=\\"https://session-browser.invalid/downloads/remove/{id}\\">Убрать из списка</a></div>"
         ),
         DownloadStatus::Failed | DownloadStatus::Cancelled => format!(
-            "<div class=\"actions\"><a href=\"https://session-browser.invalid/downloads/remove/{id}\">Убрать из списка</a></div>"
+            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/remove/{id}\\">Убрать из списка</a></div>"
         ),
-        DownloadStatus::InProgress => String::new(),
+        DownloadStatus::InProgress => format!(
+            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/pause/{id}\\">Пауза</a><a href=\\"https://session-browser.invalid/downloads/cancel/{id}\\">Отменить</a></div>"
+        ),
+        DownloadStatus::Paused => format!(
+            "<div class=\\"actions\\"><a href=\\"https://session-browser.invalid/downloads/resume/{id}\\">Продолжить</a><a href=\\"https://session-browser.invalid/downloads/cancel/{id}\\">Отменить</a></div>"
+        ),
     };
 
     format!(
@@ -839,6 +848,44 @@ mod tests {
         assert!(html.contains("История скрыта в анонимной вкладке."));
         assert!(!html.contains("Regular history"));
         assert!(!html.contains("private.example"));
+    }
+
+    #[test]
+    fn downloads_page_exposes_pause_resume_cancel_only_for_active_transfers() {
+        let active = DownloadRecord {
+            id: "download_active".into(),
+            url: "https://example.com/active.zip".into(),
+            file_name: "active.zip".into(),
+            received_bytes: 10,
+            total_bytes: Some(100),
+            status: DownloadStatus::InProgress,
+        };
+        let paused = DownloadRecord {
+            id: "download_paused".into(),
+            status: DownloadStatus::Paused,
+            ..active.clone()
+        };
+        let completed = DownloadRecord {
+            id: "download_completed".into(),
+            status: DownloadStatus::Completed,
+            ..active.clone()
+        };
+
+        let active_html = render_download(&active);
+        assert!(active_html.contains("downloads/pause/download_active"));
+        assert!(active_html.contains("downloads/cancel/download_active"));
+        assert!(!active_html.contains("downloads/resume/"));
+
+        let paused_html = render_download(&paused);
+        assert!(paused_html.contains("downloads/resume/download_paused"));
+        assert!(paused_html.contains("downloads/cancel/download_paused"));
+        assert!(paused_html.contains("Приостановлено"));
+
+        let completed_html = render_download(&completed);
+        assert!(completed_html.contains("downloads/open/download_completed"));
+        assert!(!completed_html.contains("downloads/pause/"));
+        assert!(!completed_html.contains("downloads/resume/"));
+        assert!(!completed_html.contains("downloads/cancel/"));
     }
 
     #[test]
