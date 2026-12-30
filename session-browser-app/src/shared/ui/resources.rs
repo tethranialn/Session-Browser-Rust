@@ -73,12 +73,12 @@ fn accounts_page_html(accounts: &[Account], can_edit: bool) -> String {
     };
 
     let rows = if accounts.is_empty() {
-        "<p class=\\"empty\\">Профили аккаунтов ещё не добавлены.</p>".to_owned()
+        r#"<p class="empty">Профили аккаунтов ещё не добавлены.</p>"#.to_owned()
     } else {
         accounts.iter().map(|account| render_account(account, can_edit)).collect::<String>()
     };
 
-    let notice = "<p class=\\"note\\">Сейчас здесь хранятся только названия и логины. Автозаполнение и защищённое хранилище паролей ещё не подключены; пароли не запрашиваются и не показываются.</p>";
+    let notice = r#"<p class="note">Сейчас здесь хранятся только названия и логины. Автозаполнение и защищённое хранилище паролей ещё не подключены; пароли не запрашиваются и не показываются.</p>"#;
     library_page_html("Профили аккаунтов", &format!("{notice}{create_form}{rows}"))
 }
 
