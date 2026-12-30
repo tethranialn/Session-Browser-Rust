@@ -3,6 +3,7 @@ use crate::shared::{
     application::{
         activate_tab_in_window, close_active_tab_in_window, open_isolated_group_window,
         open_new_browser_window, open_new_tab_in_window, reopen_closed_browser_tab,
+        reopen_closed_tab_in_window,
     },
     application::WindowTabState,
     engine::cef::SessionHandler,
@@ -428,14 +429,15 @@ wrap_input_handler! {
                     }
                 }
                 BrowserShortcut::ReopenClosedTab => {
-                    let Some(host) = browser.host() else {
-                        return 1;
-                    };
-                    reopen_closed_browser_tab(
-                        self.session_context.clone(),
-                        self.inner.clone(),
-                        host.runtime_style(),
-                    );
+                    if !reopen_closed_tab_in_window(&self.tab_state) {
+                        if let Some(host) = browser.host() {
+                            reopen_closed_browser_tab(
+                                self.session_context.clone(),
+                                self.inner.clone(),
+                                host.runtime_style(),
+                            );
+                        }
+                    }
                 }
                 BrowserShortcut::StopLoading => {
                     close_find_bar(browser);

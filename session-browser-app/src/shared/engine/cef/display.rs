@@ -22,7 +22,7 @@ wrap_display_handler! {
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let title_text = title.map(CefString::from).map(|value| value.to_string());
+            let title_text = title.map(|value| CefString::from(value).to_string());
             {
                 let mut inner = self.inner.lock().expect("Failed to lock inner");
                 inner.on_title_change(browser, title, &self.tab_id);

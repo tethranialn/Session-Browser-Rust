@@ -227,24 +227,16 @@ impl WindowTabState {
             .and_then(|tab| tab.browser_view.browser())
     }
 
-    pub(super) fn try_close_all(&mut self) -> i32 {
-        self.closing_window = true;
-        let mut can_close = 1;
-        for tab in &self.tabs {
-            if let Some(browser) = tab.browser_view.browser() {
-                if let Some(host) = browser.host() {
-                    can_close &= host.try_close_browser();
-                }
-            }
-        }
-        can_close
+    pub(super) fn browsers_for_window_close(&mut self, preserve_tabs: bool) -> Vec<Browser> {
+        self.closing_window = preserve_tabs;
+        self.tabs
+            .iter()
+            .filter_map(|tab| tab.browser_view.browser())
+            .collect()
     }
 
     pub(super) fn close_active_tab(&self) -> bool {
-        let Some(browser) = self.active_browser() else {
-            return false;
-        };
-        browser.host().is_some_and(|host| host.try_close_browser() != 0)
+        self.active_browser().is_some()
     }
 
     pub(super) fn on_title_changed(&mut self, tab_id: &str, title: &str) {
@@ -254,11 +246,15 @@ impl WindowTabState {
         tab.title = title.to_owned();
         let label = CefString::from(title);
         tab.title_button.set_text(Some(&label));
-        if tab_id == self.active_tab_id {
-            let branded = branding::window_title(title);
-            let branded = CefString::from(branded.as_str());
-            self.window.set_title(Some(&branded));
-        }
+        let active_title = self
+            .tabs
+            .iter()
+            .find(|tab| tab.tab_id == self.active_tab_id)
+            .map(|tab| tab.title.as_str())
+            .unwrap_or(title);
+        let branded = branding::window_title(active_title);
+        let branded = CefString::from(branded.as_str());
+        self.window.set_title(Some(&branded));
         self.strip.layout();
     }
 
@@ -386,6 +382,153 @@ pub(super) fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabStat
     }
 }
 
+
+pub(super) fn activate_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+    direction: Option<i32>,
+    number: Option<u8>,
+) -> bool {
+    let Some(cell) = tab_state.upgrade() else {
+        return false;
+    };
+    let Ok(mut slot) = cell.lock() else {
+        return false;
+    };
+    let Some(state) = slot.as_mut() else {
+        return false;
+    };
+    if let Some(direction) = direction {
+        state.activate_relative(direction)
+    } else if let Some(number) = number {
+        state.activate_number(number)
+    } else {
+        false
+    }
+}
+
+pub(super) fn close_active_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+) -> bool {
+    let Some(cell) = tab_state.upgrade() else {
+        return false;
+    };
+    let browser = {
+        let Ok(slot) = cell.lock() else {
+            return false;
+        };
+        let Some(state) = slot.as_ref() else {
+            return false;
+        };
+        state.active_browser()
+    };
+    let Some(browser) = browser else {
+        return false;
+    };
+    let Some(host) = browser.host() else {
+        return false;
+    };
+    host.try_close_browser();
+    true
+}
+
+pub(super) fn reopen_closed_tab_in_window(
+    tab_state: &Weak<Mutex<Option<WindowTabState>>>,
+) -> bool {
+    let Some(cell) = tab_state.upgrade() else {
+        return false;
+    };
+    let (session_context, handler, runtime_style) = {
+        let Ok(slot) = cell.lock() else {
+            return false;
+        };
+        let Some(state) = slot.as_ref() else {
+            return false;
+        };
+        (
+            state.session_context.clone(),
+            state.handler.clone(),
+            state.runtime_style,
+        )
+    };
+    let (tab_id, policy, mut request_context, start_page_url, url_to_load) = {
+        let Ok(mut context) = session_context.lock() else {
+            return false;
+        };
+        let Some(context) = context.as_mut() else {
+            return false;
+        };
+        let Ok(Some(tab_id)) = context.reopen_last_closed_tab() else {
+            return false;
+        };
+        let Ok(policy) = context.navigation_policy(&tab_id) else {
+            let _ = context.close_tab(&tab_id);
+            return false;
+        };
+        let request_context = match context.context_for_tab(&tab_id) {
+            Ok(request_context) => request_context.clone(),
+            Err(error) => {
+                let _ = context.close_tab(&tab_id);
+                eprintln!("Cannot recreate the closed tab profile: {error}");
+                return false;
+            }
+        };
+        let start_page_url = resources::start_page_url_with_provider(
+            context.library(),
+            true,
+            context.settings().search_provider,
+        );
+        let url_to_load = context
+            .tab_url(&tab_id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| start_page_url.clone());
+        (tab_id, policy, request_context, start_page_url, url_to_load)
+    };
+    let url = CefString::from(url_to_load.as_str());
+    let settings = BrowserSettings::default();
+    let mut client = SessionBrowserClient::new(
+        handler,
+        policy,
+        tab_id.clone(),
+        start_page_url,
+        session_context.clone(),
+        Arc::new(Mutex::new(std::collections::HashSet::new())),
+        Arc::downgrade(&cell),
+    );
+    let mut view_delegate = SessionBrowserViewDelegate::new(runtime_style);
+    let Some(browser_view) = browser_view_create(
+        Some(&mut client),
+        Some(&url),
+        Some(&settings),
+        None,
+        Some(&mut request_context),
+        Some(&mut view_delegate),
+    ) else {
+        if let Ok(mut context) = session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        return false;
+    };
+    let Ok(mut slot) = cell.lock() else {
+        return false;
+    };
+    let Some(state) = slot.as_mut() else {
+        return false;
+    };
+    if !state.add_browser_view(tab_id.clone(), browser_view, "Восстановленная вкладка") {
+        drop(slot);
+        if let Ok(mut context) = session_context.lock() {
+            if let Some(context) = context.as_mut() {
+                let _ = context.close_tab(&tab_id);
+            }
+        }
+        return false;
+    }
+    state.activate_tab(&tab_id);
+    true
+}
+
 wrap_window_delegate! {
     struct SessionWindowDelegate {
         browser_view: RefCell<Option<BrowserView>>,
@@ -487,7 +630,15 @@ wrap_window_delegate! {
             if let Some(window_tabs) = &self.window_tabs {
                 if let Ok(mut slot) = window_tabs.lock() {
                     if let Some(state) = slot.as_mut() {
-                        return state.try_close_all();
+                        let browsers = state.browsers_for_window_close(self.preserve_tabs_on_close);
+                        drop(slot);
+                        let mut can_close = 1;
+                        for browser in browsers {
+                            if let Some(host) = browser.host() {
+                                can_close &= host.try_close_browser();
+                            }
+                        }
+                        return can_close;
                     }
                 }
             }
@@ -984,6 +1135,11 @@ pub(super) fn open_isolated_group_window(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
+        None,
+        None,
+        None,
+        None,
+        false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
         if let Ok(mut context_guard) = session_context.lock() {
@@ -1075,6 +1231,11 @@ pub(super) fn open_group_in_new_window(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
+        None,
+        None,
+        None,
+        None,
+        false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
         if let Ok(mut guard) = session_context.lock() {
@@ -1168,6 +1329,11 @@ pub(super) fn reopen_closed_browser_tab(
         ShowState::NORMAL,
         Some(session_context.clone()),
         Some(tab_id.clone()),
+        None,
+        None,
+        None,
+        None,
+        false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
         if let Ok(mut context_guard) = session_context.lock() {
