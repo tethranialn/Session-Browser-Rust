@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +66,9 @@ pub enum PanelPosition {
 pub struct BrowserSettings {
     pub theme: Theme,
     pub zoom: f32,
+    /// Per-origin zoom overrides; the global zoom remains the fallback.
+    #[serde(default)]
+    pub site_zoom: BTreeMap<String, f32>,
     pub language: String,
     pub accent_color: String,
     pub search_provider: SearchProvider,
@@ -99,6 +102,7 @@ impl Default for BrowserSettings {
         Self {
             theme: Theme::Dark,
             zoom: 1.0,
+            site_zoom: BTreeMap::new(),
             language: "ru".into(),
             accent_color: "#8999f7".into(),
             search_provider: SearchProvider::Google,
@@ -130,12 +134,52 @@ impl Default for BrowserSettings {
 }
 
 impl BrowserSettings {
+    /// Resolve the effective zoom for an HTTP(S) page URL.
+    pub fn zoom_for_url(&self, url: &str) -> f32 {
+        canonical_zoom_origin(url)
+            .and_then(|origin| self.site_zoom.get(&origin).copied())
+            .unwrap_or(self.zoom)
+    }
+
+    /// Save a per-origin zoom override. Returns false for non-web or unsafe URLs.
+    pub fn set_site_zoom(&mut self, url: &str, ratio: f32) -> bool {
+        let Some(origin) = canonical_zoom_origin(url) else {
+            return false;
+        };
+        if !ratio.is_finite() {
+            return false;
+        }
+        if !self.site_zoom.contains_key(&origin) && self.site_zoom.len() >= 256 {
+            self.site_zoom.pop_first();
+        }
+        self.site_zoom.insert(origin, ratio.clamp(0.5, 3.0));
+        true
+    }
+
+    /// Remove one site's override and fall back to the browser-wide zoom.
+    pub fn clear_site_zoom(&mut self, url: &str) -> bool {
+        let Some(origin) = canonical_zoom_origin(url) else {
+            return false;
+        };
+        self.site_zoom.remove(&origin).is_some()
+    }
+
     /// Clamp persisted values to safe UI ranges and discard malformed strings.
     pub fn normalize(&mut self) {
         if !self.zoom.is_finite() {
             self.zoom = 1.0;
         }
         self.zoom = self.zoom.clamp(0.5, 3.0);
+        self.site_zoom.retain(|origin, ratio| {
+            canonical_zoom_origin(origin).as_deref() == Some(origin.as_str())
+                && ratio.is_finite()
+        });
+        for ratio in self.site_zoom.values_mut() {
+            *ratio = ratio.clamp(0.5, 3.0);
+        }
+        while self.site_zoom.len() > 256 {
+            self.site_zoom.pop_first();
+        }
         if !self.split_ratio.is_finite() {
             self.split_ratio = 0.5;
         }
@@ -154,6 +198,18 @@ impl BrowserSettings {
         self.hidden_widgets = normalize_unique_names(&self.hidden_widgets, 64);
         self.hidden_buttons = normalize_unique_names(&self.hidden_buttons, 64);
     }
+}
+
+fn canonical_zoom_origin(value: &str) -> Option<String> {
+    let url = url::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
 }
 
 fn clean_text(value: &str, max_chars: usize) -> String {
@@ -225,6 +281,30 @@ mod tests {
         assert_eq!(settings.tab_name_max_length, 48);
         assert_eq!(settings.language, "ru");
         assert_eq!(settings.accent_color, "#8999f7");
+    }
+
+    #[test]
+    fn per_site_zoom_is_canonical_bounded_and_survives_serialization() {
+        let mut settings = BrowserSettings {
+            zoom: 1.25,
+            ..Default::default()
+        };
+        assert!(settings.set_site_zoom("https://Example.com/path?q=1", 1.75));
+        assert_eq!(settings.zoom_for_url("https://example.com/other"), 1.75);
+        assert_eq!(settings.zoom_for_url("https://other.example/"), 1.25);
+        assert!(!settings.set_site_zoom("javascript:alert(1)", 2.0));
+        assert!(!settings.set_site_zoom("https://user:pass@example.com/", 2.0));
+        assert!(settings.clear_site_zoom("https://example.com/"));
+        assert_eq!(settings.zoom_for_url("https://example.com/"), 1.25);
+
+        settings.set_site_zoom("https://example.com/", f32::INFINITY);
+        assert_eq!(settings.site_zoom.len(), 0);
+        settings.set_site_zoom("https://example.com/", 5.0);
+        assert_eq!(settings.zoom_for_url("https://example.com/"), 3.0);
+        settings.normalize();
+        let encoded = serde_json::to_string(&settings).unwrap();
+        let restored: BrowserSettings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(restored.zoom_for_url("https://example.com/path"), 3.0);
     }
 
     #[test]

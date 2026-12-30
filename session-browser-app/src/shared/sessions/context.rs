@@ -722,6 +722,23 @@ impl SessionContext {
         &mut self.persisted_state.settings
     }
 
+    /// Read the effective zoom for a page URL.
+    pub fn zoom_for_url(&self, url: &str) -> f32 {
+        self.persisted_state.settings.zoom_for_url(url)
+    }
+
+    /// Persist the zoom override for one canonical HTTP(S) origin.
+    pub fn set_site_zoom(&mut self, url: &str, ratio: f32) -> Result<(), Box<dyn Error>> {
+        if !self.persisted_state.settings.set_site_zoom(url, ratio) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "site zoom requires a safe HTTP(S) URL and finite ratio",
+            )
+            .into());
+        }
+        self.save()
+    }
+
     /// Remove persisted site permission rules for the group that owns a tab.
     pub fn clear_site_permissions(
         &mut self,

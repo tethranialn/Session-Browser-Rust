@@ -398,7 +398,9 @@ fn zoom_page(
     host.zoom(command);
     let level = host.zoom_level();
     if let Ok(mut inner) = inner.lock() {
-        inner.set_global_zoom_level(level);
+        if !inner.set_site_zoom_for_browser(browser, level) {
+            inner.set_global_zoom_level(level);
+        }
     }
 }
 

@@ -120,6 +120,7 @@ impl SessionHandler {
     /// Record main-frame address changes, including same-document SPA navigation.
     pub(super) fn on_address_change(
         &mut self,
+        browser: Option<&mut Browser>,
         frame: Option<&mut Frame>,
         url: Option<&CefString>,
         tab_id: &str,
@@ -141,7 +142,7 @@ impl SessionHandler {
             return;
         };
 
-        if let Ok(mut session_context) = self.session_context.lock() {
+        let effective_zoom = if let Ok(mut session_context) = self.session_context.lock() {
             if let Some(session_context) = session_context.as_mut() {
                 let title = session_context
                     .tab_title(tab_id)
@@ -160,6 +161,16 @@ impl SessionHandler {
                 ) {
                     eprintln!("Failed to persist {{session::browser}} [R] address change: {error}");
                 }
+                Some(session_context.zoom_for_url(url.as_str()))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let (Some(browser), Some(ratio)) = (browser, effective_zoom) {
+            if let Some(host) = browser.host() {
+                host.set_zoom_level(zoom_ratio_to_level(ratio));
             }
         }
     }
@@ -239,12 +250,21 @@ impl SessionHandler {
             }
         );
 
-        // Apply the persisted browser-wide zoom to every newly created window.
+        // Apply the effective per-origin zoom, falling back to the browser default.
+        let initial_url = browser
+            .main_frame()
+            .map(|frame| CefString::from(&frame.url()).to_string());
         let zoom_ratio = self
             .session_context
             .lock()
             .ok()
-            .and_then(|context| context.as_ref().map(|context| context.settings().zoom))
+            .and_then(|context| {
+                context.as_ref().map(|context| {
+                    initial_url
+                        .as_deref()
+                        .map_or(context.settings().zoom, |url| context.zoom_for_url(url))
+                })
+            })
             .unwrap_or(1.0);
         if let Some(host) = browser.host() {
             host.set_zoom_level(zoom_ratio_to_level(zoom_ratio));
@@ -434,6 +454,55 @@ impl SessionHandler {
         if let Some(host) = browser.host() {
             host.set_focus(1);
         }
+    }
+
+    /// Persist and apply a zoom override to the active site's origin.
+    /// Other open tabs on the same origin receive the same effective zoom.
+    pub(super) fn set_site_zoom_for_browser(&mut self, browser: &Browser, level: f64) -> bool {
+        let Some(frame) = browser.main_frame() else {
+            return false;
+        };
+        let raw_url = CefString::from(&frame.url()).to_string();
+        let Ok(url) = session_browser_core::core::security::parse_web_url(&raw_url) else {
+            return false;
+        };
+        let origin = url.origin().ascii_serialization();
+        let ratio = zoom_level_to_ratio(level);
+        let saved = self
+            .session_context
+            .lock()
+            .ok()
+            .and_then(|mut context| {
+                context
+                    .as_mut()
+                    .map(|context| context.set_site_zoom(&origin, ratio).is_ok())
+            })
+            .unwrap_or(false);
+        if !saved {
+            return false;
+        }
+
+        let target_level = zoom_ratio_to_level(ratio);
+        if let Some(host) = browser.host() {
+            host.set_zoom_level(target_level);
+        }
+        for candidate in &self.browser_list {
+            let same_origin = candidate
+                .main_frame()
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .and_then(|candidate_url| {
+                    session_browser_core::core::security::parse_web_url(&candidate_url).ok()
+                })
+                .is_some_and(|candidate_url| {
+                    candidate_url.origin().ascii_serialization() == origin
+                });
+            if same_origin {
+                if let Some(host) = candidate.host() {
+                    host.set_zoom_level(target_level);
+                }
+            }
+        }
+        true
     }
 
     /// Persist one CEF zoom level and apply it to every open browser window.
