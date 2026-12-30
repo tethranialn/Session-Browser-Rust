@@ -1,4 +1,5 @@
 use crate::shared::{
+    engine::cef::handler::SessionHandler,
     sessions::SessionContext,
     storage::application_data_dir,
     ui::resources,
@@ -28,6 +29,7 @@ wrap_request_handler! {
         start_page_url: String,
         internal_pages: Arc<Mutex<HashSet<String>>>,
         session_context: Arc<Mutex<Option<SessionContext>>>,
+        inner: Arc<Mutex<SessionHandler>>,
         tab_id: String,
     }
 
@@ -46,7 +48,7 @@ wrap_request_handler! {
 
             let url = CefString::from(&request.url()).to_string();
 
-            if let Some((download_id, reveal)) = parse_download_action(&url) {
+            if let Some((download_id, action)) = parse_download_action(&url) {
                 let source_is_registered = frame.as_ref().is_some_and(|frame| {
                     let source_url = CefString::from(&frame.url()).to_string();
                     self.internal_pages.lock().is_ok_and(|pages| {
@@ -59,13 +61,42 @@ wrap_request_handler! {
                     })
                 });
                 if source_is_registered {
-                    if let Err(error) = open_download_action(
-                        &self.session_context,
-                        &self.tab_id,
-                        download_id,
-                        reveal,
-                    ) {
-                        eprintln!("Could not open downloaded file: {error}");
+                    match action {
+                        DownloadAction::Open | DownloadAction::Reveal => {
+                            if let Err(error) = open_download_action(
+                                &self.session_context,
+                                &self.tab_id,
+                                download_id,
+                                action == DownloadAction::Reveal,
+                            ) {
+                                eprintln!("Could not open downloaded file: {error}");
+                            }
+                        }
+                        DownloadAction::Pause | DownloadAction::Resume | DownloadAction::Cancel => {
+                            match apply_download_control(
+                                &self.session_context,
+                                &self.inner,
+                                &self.tab_id,
+                                download_id,
+                                action,
+                            ) {
+                                Ok(page_url) => {
+                                    if let Ok(mut pages) = self.internal_pages.lock() {
+                                        if pages.len() >= 8 && !pages.contains(&page_url) {
+                                            pages.clear();
+                                        }
+                                        pages.insert(page_url.clone());
+                                    }
+                                    if let Some(frame) = frame {
+                                        let page_url = CefString::from(page_url.as_str());
+                                        frame.load_url(Some(&page_url));
+                                    }
+                                }
+                                Err(error) => {
+                                    eprintln!("Could not control download: {error}");
+                                }
+                            }
+                        }
                     }
                 }
                 // Never let the browser navigate to this browser-internal command host.
@@ -183,7 +214,16 @@ wrap_request_handler! {
 
 const DOWNLOAD_ACTION_PREFIX: &str = "https://session-browser.invalid/downloads/";
 
-fn parse_download_action(url: &str) -> Option<(&str, bool)> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DownloadAction {
+    Open,
+    Reveal,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+fn parse_download_action(url: &str) -> Option<(&str, DownloadAction)> {
     let action = url.strip_prefix(DOWNLOAD_ACTION_PREFIX)?;
     let (kind, id) = action.split_once('/')?;
     if id.is_empty()
@@ -194,11 +234,89 @@ fn parse_download_action(url: &str) -> Option<(&str, bool)> {
     {
         return None;
     }
-    match kind {
-        "open" => Some((id, false)),
-        "reveal" => Some((id, true)),
-        _ => None,
+    let action = match kind {
+        "open" => DownloadAction::Open,
+        "reveal" => DownloadAction::Reveal,
+        "pause" => DownloadAction::Pause,
+        "resume" => DownloadAction::Resume,
+        "cancel" => DownloadAction::Cancel,
+        _ => return None,
+    };
+    Some((id, action))
+}
+
+fn apply_download_control(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    inner: &Arc<Mutex<SessionHandler>>,
+    tab_id: &str,
+    download_id: &str,
+    action: DownloadAction,
+) -> Result<String, Box<dyn Error>> {
+    let control = match action {
+        DownloadAction::Pause => super::download::DownloadControlAction::Pause,
+        DownloadAction::Resume => super::download::DownloadControlAction::Resume,
+        DownloadAction::Cancel => super::download::DownloadControlAction::Cancel,
+        DownloadAction::Open | DownloadAction::Reveal => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "download action does not change transfer state",
+            ).into());
+        }
+    };
+
+    {
+        let guard = session_context
+            .lock()
+            .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+        let context = guard
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+        if context.is_anonymous_tab(tab_id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "anonymous tabs cannot control regular-profile downloads",
+            ).into());
+        }
     }
+
+    let callback = {
+        let guard = inner
+            .lock()
+            .map_err(|_| std::io::Error::other("download manager is unavailable"))?;
+        guard.download_callback(download_id).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "active download callback is no longer available",
+            )
+        })?
+    };
+
+    let expected_status = match control {
+        super::download::DownloadControlAction::Pause => {
+            callback.pause();
+            DownloadStatus::Paused
+        }
+        super::download::DownloadControlAction::Resume => {
+            callback.resume();
+            DownloadStatus::InProgress
+        }
+        super::download::DownloadControlAction::Cancel => {
+            callback.cancel();
+            DownloadStatus::Cancelled
+        }
+    };
+
+    let mut guard = session_context
+        .lock()
+        .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+    let context = guard
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+    context.set_download_status(download_id, expected_status)?;
+    Ok(resources::downloads_page_url(
+        context.library().downloads.as_slice(),
+        true,
+    ))
 }
 
 fn open_download_action(
@@ -459,6 +577,32 @@ mod download_action_tests {
             "https://evil.invalid/settings/set/theme/dark",
         ] {
             assert!(parse_settings_action(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn download_control_routes_accept_only_pause_resume_and_cancel() {
+        for (kind, expected) in [
+            ("pause", DownloadAction::Pause),
+            ("resume", DownloadAction::Resume),
+            ("cancel", DownloadAction::Cancel),
+            ("open", DownloadAction::Open),
+            ("reveal", DownloadAction::Reveal),
+        ] {
+            assert_eq!(
+                parse_download_action(&format!(
+                    "https://session-browser.invalid/downloads/{kind}/cef_record_1"
+                )),
+                Some(("cef_record_1", expected))
+            );
+        }
+        for invalid in [
+            "https://session-browser.invalid/downloads/pause/",
+            "https://session-browser.invalid/downloads/resume/../state",
+            "https://session-browser.invalid/downloads/cancel/id/extra",
+            "https://session-browser.invalid/downloads/delete/cef_record_1",
+        ] {
+            assert!(parse_download_action(invalid).is_none());
         }
     }
 
