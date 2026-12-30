@@ -35,6 +35,7 @@ const MENU_COPY_LINK_ADDRESS: i32 = 8_111;
 const MENU_COPY_IMAGE_ADDRESS: i32 = 8_112;
 const MENU_CLEAR_SITE_DATA: i32 = 8_113;
 const MENU_SITE_PERMISSIONS: i32 = 8_114;
+const MENU_TOGGLE_MUTE: i32 = 8_115;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -192,10 +193,18 @@ wrap_context_menu_handler! {
             let download_label = CefString::from("Скачать ссылку");
             let clear_site_data_label = CefString::from("Очистить данные сайта…");
             let site_permissions_label = CefString::from("Разрешения сайта…");
+            let mute_label = CefString::from(
+                if browser.host().is_some_and(|host| host.is_audio_muted() != 0) {
+                    "Включить звук вкладки"
+                } else {
+                    "Отключить звук вкладки"
+                },
+            );
 
             model.add_item(MENU_BACK, Some(&back_label));
             model.add_item(MENU_FORWARD, Some(&forward_label));
             model.add_item(MENU_RELOAD, Some(&reload_label));
+            model.add_item(MENU_TOGGLE_MUTE, Some(&mute_label));
             model.add_separator();
             model.add_item(MENU_PRINT, Some(&print_label));
             model.add_item(MENU_BOOKMARK, Some(&bookmark_label));
@@ -303,6 +312,13 @@ wrap_context_menu_handler! {
                 MENU_PRINT => {
                     if let Some(host) = browser.and_then(|browser| browser.host()) {
                         host.print();
+                    }
+                    1
+                }
+                MENU_TOGGLE_MUTE => {
+                    if let Some(host) = browser.and_then(|browser| browser.host()) {
+                        let muted = host.is_audio_muted() != 0;
+                        host.set_audio_muted(if muted { 0 } else { 1 });
                     }
                     1
                 }
@@ -573,6 +589,7 @@ mod tests {
             MENU_COPY_IMAGE_ADDRESS,
             MENU_CLEAR_SITE_DATA,
             MENU_SITE_PERMISSIONS,
+            MENU_TOGGLE_MUTE,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
@@ -591,6 +608,7 @@ mod tests {
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
         assert_eq!(MENU_SITE_PERMISSIONS, 8_114);
+        assert_eq!(MENU_TOGGLE_MUTE, 8_115);
     }
 
     #[test]
