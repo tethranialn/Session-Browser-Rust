@@ -91,6 +91,7 @@ impl WindowTabState {
         session_context: Arc<Mutex<Option<SessionContext>>>,
         handler: Arc<Mutex<SessionHandler>>,
         runtime_style: RuntimeStyle,
+        restore_group_tabs: bool,
         tab_state: Weak<Mutex<Option<WindowTabState>>>,
     ) -> Option<Self> {
         let root_settings = BoxLayoutSettings {
@@ -145,15 +146,19 @@ impl WindowTabState {
 
         // Restore the remaining tabs from the same workspace group in their
         // persisted order. Each BrowserView receives its own profile context.
-        let saved_tabs = session_context
-            .lock()
-            .ok()
-            .and_then(|context| {
-                context
-                    .as_ref()
-                    .and_then(|context| context.tabs_in_group_for(&initial_tab_id).ok())
-            })
-            .unwrap_or_default();
+        let saved_tabs = if restore_group_tabs {
+            session_context
+                .lock()
+                .ok()
+                .and_then(|context| {
+                    context
+                        .as_ref()
+                        .and_then(|context| context.tabs_in_group_for(&initial_tab_id).ok())
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         for (tab_id, saved_url, saved_title) in saved_tabs {
             if tab_id == initial_tab_id {
                 continue;
@@ -851,6 +856,7 @@ wrap_window_delegate! {
         tab_session_context: Option<Arc<Mutex<Option<SessionContext>>>>,
         tab_handler: Option<Arc<Mutex<SessionHandler>>>,
         initial_tab_id: Option<String>,
+        restore_group_tabs: bool,
         preserve_tabs_on_close: bool,
     }
 
@@ -893,6 +899,7 @@ wrap_window_delegate! {
                     session_context.clone(),
                     handler.clone(),
                     self.runtime_style,
+                    self.restore_group_tabs,
                     Arc::downgrade(window_tabs),
                 ) {
                     if let Ok(mut slot) = window_tabs.lock() {
@@ -1008,6 +1015,7 @@ wrap_browser_view_delegate! {
                 None,
                 None,
                 None,
+                false,
                 false,
             );
             window_create_top_level(Some(&mut window_delegate));
@@ -1190,6 +1198,7 @@ wrap_browser_process_handler! {
                     Some(handler),
                     Some(active_tab_id),
                     true,
+                    true,
                 );
                 window_create_top_level(Some(&mut delegate));
             } else {
@@ -1365,6 +1374,7 @@ pub(super) fn open_new_browser_window_at_url(
         Some(handler),
         Some(tab_id.clone()),
         false,
+        false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
         if let Ok(mut context_guard) = session_context.lock() {
@@ -1460,6 +1470,7 @@ pub(super) fn open_isolated_group_window(
         Some(session_context.clone()),
         Some(handler),
         Some(tab_id.clone()),
+        false,
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
@@ -1557,6 +1568,7 @@ pub(super) fn open_group_in_new_window(
         Some(session_context.clone()),
         Some(handler),
         Some(tab_id.clone()),
+        true,
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
@@ -1656,6 +1668,7 @@ pub(super) fn reopen_closed_browser_tab(
         Some(session_context.clone()),
         Some(handler),
         Some(tab_id.clone()),
+        false,
         false,
     );
     if window_create_top_level(Some(&mut window_delegate)).is_none() {
