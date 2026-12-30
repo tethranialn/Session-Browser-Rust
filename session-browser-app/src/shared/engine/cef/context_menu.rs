@@ -4,7 +4,7 @@ use crate::shared::{
     application::open_new_browser_window_at_url,
     engine::cef::SessionHandler,
     sessions::SessionContext,
-    ui::toolbar::search_url,
+    ui::{resources, toolbar::search_url},
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
 use session_browser_core::permissions::canonical_origin;
@@ -34,6 +34,7 @@ const MENU_COPY_PAGE_ADDRESS: i32 = 8_110;
 const MENU_COPY_LINK_ADDRESS: i32 = 8_111;
 const MENU_COPY_IMAGE_ADDRESS: i32 = 8_112;
 const MENU_CLEAR_SITE_DATA: i32 = 8_113;
+const MENU_SITE_PERMISSIONS: i32 = 8_114;
 
 /// Copy URL text through the platform clipboard utility without invoking a shell.
 /// The URL remains data passed on stdin, never part of a command string.
@@ -190,6 +191,7 @@ wrap_context_menu_handler! {
             let bookmark_label = CefString::from("Добавить / убрать закладку");
             let download_label = CefString::from("Скачать ссылку");
             let clear_site_data_label = CefString::from("Очистить данные сайта…");
+            let site_permissions_label = CefString::from("Разрешения сайта…");
 
             model.add_item(MENU_BACK, Some(&back_label));
             model.add_item(MENU_FORWARD, Some(&forward_label));
@@ -240,11 +242,12 @@ wrap_context_menu_handler! {
             }
 
             let page_url = CefString::from(&params.page_url()).to_string();
-            if let Some(origin) = origin_for_page_url(&page_url)
+            if origin_for_page_url(&page_url)
                 .filter(|_| allowed_group_url(&self.session_context, &self.tab_id, &page_url))
+                .is_some()
             {
-                let _ = origin;
                 model.add_separator();
+                model.add_item(MENU_SITE_PERMISSIONS, Some(&site_permissions_label));
                 model.add_item(MENU_CLEAR_SITE_DATA, Some(&clear_site_data_label));
             }
             if allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
@@ -325,6 +328,46 @@ wrap_context_menu_handler! {
                         &title,
                     ) {
                         eprintln!("Context-menu bookmark command ignored: {error}");
+                    }
+                    1
+                }
+                MENU_SITE_PERMISSIONS => {
+                    let Some(browser) = browser else {
+                        return 1;
+                    };
+                    let Some(params) = params else {
+                        return 1;
+                    };
+                    let page_url = CefString::from(&params.page_url()).to_string();
+                    let Some(origin) = origin_for_page_url(&page_url) else {
+                        return 1;
+                    };
+                    if !allowed_group_url(&self.session_context, &self.tab_id, &page_url) {
+                        return 1;
+                    }
+                    let permissions_url = {
+                        let Ok(context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(context) = context.as_ref() else {
+                            return 1;
+                        };
+                        let permissions = context.site_permissions(&self.tab_id, &origin);
+                        resources::site_permissions_page_url(
+                            &origin,
+                            &permissions,
+                            !context.is_anonymous_tab(&self.tab_id),
+                        )
+                    };
+                    if let Ok(mut pages) = self.internal_pages.lock() {
+                        if pages.len() >= 8 && !pages.contains(&permissions_url) {
+                            pages.clear();
+                        }
+                        pages.insert(permissions_url.clone());
+                    }
+                    if let Some(frame) = browser.main_frame() {
+                        let permissions_url = CefString::from(permissions_url.as_str());
+                        frame.load_url(Some(&permissions_url));
                     }
                     1
                 }
@@ -529,10 +572,25 @@ mod tests {
             MENU_COPY_LINK_ADDRESS,
             MENU_COPY_IMAGE_ADDRESS,
             MENU_CLEAR_SITE_DATA,
+            MENU_SITE_PERMISSIONS,
         ];
         let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
         assert_eq!(unique.len(), ids.len());
         assert!(ids.iter().all(|id| *id >= 8_100));
+    }
+
+    #[test]
+    fn site_permission_menu_command_is_unique_and_has_a_stable_id() {
+        let ids = [
+            MENU_BACK, MENU_FORWARD, MENU_RELOAD, MENU_PRINT, MENU_BOOKMARK,
+            MENU_DOWNLOAD_LINK, MENU_SEARCH_SELECTION, MENU_OPEN_LINK_WINDOW,
+            MENU_OPEN_LINK_PRIVATE_WINDOW, MENU_DOWNLOAD_IMAGE, MENU_COPY_PAGE_ADDRESS,
+            MENU_COPY_LINK_ADDRESS, MENU_COPY_IMAGE_ADDRESS, MENU_CLEAR_SITE_DATA,
+            MENU_SITE_PERMISSIONS,
+        ];
+        let unique: std::collections::BTreeSet<_> = ids.into_iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        assert_eq!(MENU_SITE_PERMISSIONS, 8_114);
     }
 
     #[test]

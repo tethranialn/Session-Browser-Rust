@@ -631,22 +631,12 @@ impl SessionContext {
         tab_id: &str,
         origin: &str,
     ) -> Result<usize, Box<dyn Error>> {
-        let group = self
-            .workspace
-            .groups()
-            .iter()
-            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
-            .ok_or(WorkspaceError::TabNotFound)?;
-        let is_anonymous = self.is_anonymous_tab(tab_id);
-        if is_anonymous {
-            return Ok(0);
+        if canonical_origin(origin).as_deref() != Some(origin) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "site origin is not canonical").into());
         }
-        // Keep this key in sync with permission_session_keys(): normal groups
-        // share one group scope, isolated groups are scoped per tab/profile.
-        let session_key = match group.kind {
-            session_browser_core::GroupKind::NormalBrowser => format!("psb_{}", group.id),
-            session_browser_core::GroupKind::Isolated => format!("psb_{tab_id}"),
-        };
+        // Resolve the tab scope before touching CEF, so an anonymous or stale tab
+        // cannot cause even an ephemeral request-context mutation.
+        let session_key = self.permission_session_key(tab_id)?;
         // Clear Chromium's cached content settings as well as our workspace rules;
         // otherwise an old grant could survive after the browser-level reset.
         for permission in SITE_PERMISSION_NAMES {
@@ -715,11 +705,11 @@ impl SessionContext {
         if canonical_origin(origin).as_deref() != Some(origin) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "site origin is not canonical").into());
         }
-        self.set_cef_site_permission(tab_id, origin, permission, Some(decision))?;
         let session_key = self.permission_session_key(tab_id)?;
         if !self.persisted_state.permissions.set(&session_key, origin, permission, decision) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "site permission rule was rejected").into());
         }
+        self.set_cef_site_permission(tab_id, origin, permission, Some(decision))?;
         self.save()
     }
 
@@ -733,8 +723,8 @@ impl SessionContext {
         if canonical_origin(origin).as_deref() != Some(origin) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "site origin is not canonical").into());
         }
-        self.set_cef_site_permission(tab_id, origin, permission, None)?;
         let session_key = self.permission_session_key(tab_id)?;
+        self.set_cef_site_permission(tab_id, origin, permission, None)?;
         let removed = self.persisted_state.permissions.remove(&session_key, origin, permission);
         if removed {
             self.save()?;
