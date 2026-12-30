@@ -98,7 +98,6 @@ struct WindowTabEntry {
     duplicate_button: LabelButton,
     pin_button: LabelButton,
     close_button: LabelButton,
-    pinned: bool,
 }
 
 pub(super) struct WindowTabState {
@@ -323,7 +322,6 @@ impl WindowTabState {
             duplicate_button,
             pin_button,
             close_button,
-            pinned,
         });
         self.move_plus_to_end();
         self.window.layout();
@@ -382,9 +380,9 @@ impl WindowTabState {
         // exact order in CEF Views before rebuilding the native button strip.
         self.tabs
             .sort_by_key(|tab| !context.is_tab_pinned(&tab.tab_id));
-        for tab in &mut self.tabs {
-            tab.pinned = context.is_tab_pinned(&tab.tab_id);
-            let label = CefString::from(if tab.pinned { "◆" } else { "◇" });
+        for tab in &self.tabs {
+            let pinned = context.is_tab_pinned(&tab.tab_id);
+            let label = CefString::from(if pinned { "◆" } else { "◇" });
             tab.pin_button.set_text(Some(&label));
         }
         drop(context_guard);
