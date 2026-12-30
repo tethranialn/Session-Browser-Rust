@@ -103,7 +103,8 @@ impl PermissionStore {
             return 0;
         };
         let removed = sessions.remove(&origin).map_or(0, |rules| rules.len());
-        if sessions.is_empty() {
+        let session_is_empty = sessions.is_empty();
+        if session_is_empty {
             self.0.remove(session_key);
         }
         removed

@@ -5,6 +5,7 @@ use crate::shared::{
     ui::resources,
 };
 use cef::*;
+use url::Url;
 use session_browser_core::{
     core::settings::Theme,
     data::{downloads::sanitize_download_file_name, DownloadStatus},
