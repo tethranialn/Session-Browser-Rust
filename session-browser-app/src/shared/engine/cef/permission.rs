@@ -133,8 +133,9 @@ wrap_permission_handler! {
                     PermissionPolicy::Allow => PermissionRequestResult::ACCEPT,
                     PermissionPolicy::Deny => PermissionRequestResult::DENY,
                     PermissionPolicy::Ask => Self::requesting_origin(requesting_origin)
-                        .filter(|_| ask_permission_once(_, &required))
-                        .map_or(PermissionRequestResult::DENY, |_| PermissionRequestResult::ACCEPT),
+                        .is_some_and(|origin| ask_permission_once(&origin, &required))
+                        .then_some(PermissionRequestResult::ACCEPT)
+                        .unwrap_or(PermissionRequestResult::DENY),
                 }
             } else {
                 PermissionRequestResult::DENY
