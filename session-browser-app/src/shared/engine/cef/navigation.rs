@@ -5,6 +5,7 @@ use crate::shared::{
 };
 use cef::*;
 use session_browser_core::{
+    core::settings::Theme,
     data::{downloads::sanitize_download_file_name, DownloadStatus},
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
 };
@@ -65,6 +66,40 @@ wrap_request_handler! {
                     }
                 }
                 // Never let the browser navigate to this browser-internal command host.
+                return 1;
+            }
+
+            if let Some(action) = parse_settings_action(&url) {
+                let source_is_registered = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if source_is_registered {
+                    match apply_settings_action(&self.session_context, &self.tab_id, action) {
+                        Ok(page_url) => {
+                            if let Ok(mut pages) = self.internal_pages.lock() {
+                                if pages.len() >= 8 && !pages.contains(&page_url) {
+                                    pages.clear();
+                                }
+                                pages.insert(page_url.clone());
+                            }
+                            if let Some(frame) = frame {
+                                let page_url = CefString::from(page_url.as_str());
+                                frame.load_url(Some(&page_url));
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("Could not update browser settings: {error}");
+                        }
+                    }
+                }
                 return 1;
             }
 
@@ -322,6 +357,51 @@ mod download_action_tests {
     }
 
     #[test]
+    fn settings_routes_accept_only_known_fields_and_safe_values() {
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/theme/light"),
+            Some(SettingsAction::Theme(Theme::Light))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/language/en"),
+            Some(SettingsAction::Language("en".to_owned()))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/accent/5dbb9b"),
+            Some(SettingsAction::AccentColor("#5dbb9b".to_owned()))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/sidebar/0"),
+            Some(SettingsAction::Boolean(SettingsBoolean::Sidebar, false))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/auto-suspend-minutes/30"),
+            Some(SettingsAction::AutoSuspendMinutes(30))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/side-panel-width/680"),
+            Some(SettingsAction::SidePanelWidth(680))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/split-ratio/0_6"),
+            Some(SettingsAction::SplitRatio(0.6))
+        );
+
+        for invalid in [
+            "https://session-browser.invalid/settings/set/theme/system/extra",
+            "https://session-browser.invalid/settings/set/language/fr",
+            "https://session-browser.invalid/settings/set/accent/zzzzzz",
+            "https://session-browser.invalid/settings/set/sidebar/yes",
+            "https://session-browser.invalid/settings/set/auto-suspend-minutes/1",
+            "https://session-browser.invalid/settings/set/side-panel-width/9999",
+            "https://session-browser.invalid/settings/set/split-ratio/NaN",
+            "https://evil.invalid/settings/set/theme/dark",
+        ] {
+            assert!(parse_settings_action(invalid).is_none());
+        }
+    }
+
+    #[test]
     fn download_action_routes_require_a_valid_kind_and_record_id() {
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
@@ -343,6 +423,141 @@ mod download_action_tests {
     }
 }
 
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SettingsBoolean {
+    Sidebar,
+    Player,
+    Widgets,
+    BookmarksBar,
+    Clock,
+    ClockSeconds,
+    Battery,
+    KeepSignedIn,
+    OpenStartPage,
+    CheckUpdates,
+    AutoSuspend,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SettingsAction {
+    Theme(Theme),
+    Language(String),
+    AccentColor(String),
+    Boolean(SettingsBoolean, bool),
+    AutoSuspendMinutes(u16),
+    SidePanelWidth(u16),
+    SplitRatio(f32),
+}
+
+fn parse_settings_action(url: &str) -> Option<SettingsAction> {
+    let path = url.strip_prefix("https://session-browser.invalid/settings/")?;
+    let mut parts = path.split('/');
+    if parts.next()? != "set" {
+        return None;
+    }
+    let field = parts.next()?;
+    let value = parts.next()?;
+    if parts.next().is_some() || value.is_empty() || value.contains(['?', '#']) {
+        return None;
+    }
+
+    match field {
+        "theme" => match value {
+            "dark" => Some(SettingsAction::Theme(Theme::Dark)),
+            "light" => Some(SettingsAction::Theme(Theme::Light)),
+            "system" => Some(SettingsAction::Theme(Theme::System)),
+            _ => None,
+        },
+        "language" if matches!(value, "ru" | "en") => {
+            Some(SettingsAction::Language(value.to_owned()))
+        }
+        "accent" => {
+            if value.len() != 6 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            Some(SettingsAction::AccentColor(format!("#{value}")))
+        }
+        "sidebar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Sidebar, enabled)),
+        "player" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Player, enabled)),
+        "widgets" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Widgets, enabled)),
+        "bookmarks-bar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::BookmarksBar, enabled)),
+        "clock" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Clock, enabled)),
+        "clock-seconds" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::ClockSeconds, enabled)),
+        "battery" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Battery, enabled)),
+        "keep-signed-in" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::KeepSignedIn, enabled)),
+        "open-start-page" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::OpenStartPage, enabled)),
+        "check-updates" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::CheckUpdates, enabled)),
+        "auto-suspend" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::AutoSuspend, enabled)),
+        "auto-suspend-minutes" => match value.parse::<u16>().ok()? {
+            minutes @ (5 | 15 | 30 | 60 | 120) => Some(SettingsAction::AutoSuspendMinutes(minutes)),
+            _ => None,
+        },
+        "side-panel-width" => match value.parse::<u16>().ok()? {
+            width @ (280 | 320 | 380 | 460 | 560 | 680) => Some(SettingsAction::SidePanelWidth(width)),
+            _ => None,
+        },
+        "split-ratio" => match value {
+            "0_4" => Some(SettingsAction::SplitRatio(0.4)),
+            "0_5" => Some(SettingsAction::SplitRatio(0.5)),
+            "0_6" => Some(SettingsAction::SplitRatio(0.6)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
+fn apply_settings_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    action: SettingsAction,
+) -> Result<String, Box<dyn Error>> {
+    let mut guard = session_context
+        .lock()
+        .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+    let context = guard
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+    if context.is_anonymous_tab(tab_id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "anonymous tabs cannot modify browser-wide settings",
+        ).into());
+    }
+
+    let settings = context.settings_mut();
+    match action {
+        SettingsAction::Theme(theme) => settings.theme = theme,
+        SettingsAction::Language(language) => settings.language = language,
+        SettingsAction::AccentColor(color) => settings.accent_color = color,
+        SettingsAction::Boolean(field, enabled) => match field {
+            SettingsBoolean::Sidebar => settings.sidebar_enabled = enabled,
+            SettingsBoolean::Player => settings.player_enabled = enabled,
+            SettingsBoolean::Widgets => settings.widgets_enabled = enabled,
+            SettingsBoolean::BookmarksBar => settings.bookmarks_bar_enabled = enabled,
+            SettingsBoolean::Clock => settings.show_clock = enabled,
+            SettingsBoolean::ClockSeconds => settings.show_clock_seconds = enabled,
+            SettingsBoolean::Battery => settings.show_battery = enabled,
+            SettingsBoolean::KeepSignedIn => settings.keep_signed_in = enabled,
+            SettingsBoolean::OpenStartPage => settings.open_start_page_on_startup = enabled,
+            SettingsBoolean::CheckUpdates => settings.check_updates_on_start = enabled,
+            SettingsBoolean::AutoSuspend => settings.auto_suspend_enabled = enabled,
+        },
+        SettingsAction::AutoSuspendMinutes(minutes) => settings.auto_suspend_minutes = minutes,
+        SettingsAction::SidePanelWidth(width) => settings.side_panel_width = width,
+        SettingsAction::SplitRatio(ratio) => settings.split_ratio = ratio,
+    }
+    context.save()?;
+    Ok(resources::settings_page_url(context.settings()))
+}
 
 #[derive(Debug, Eq, PartialEq)]
 enum LibraryAction {

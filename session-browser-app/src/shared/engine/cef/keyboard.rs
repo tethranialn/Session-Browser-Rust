@@ -37,6 +37,7 @@ enum BrowserShortcut {
     ShowDownloads,
     ShowHistory,
     ShowBookmarks,
+    ShowSettings,
     OpenDownloadsDirectory,
     ToggleFullscreen,
     OpenDeveloperTools,
@@ -95,6 +96,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         36 if alt => Some(BrowserShortcut::Home), // Home
         72 if primary => Some(BrowserShortcut::ShowHistory), // H
         79 if primary && shift => Some(BrowserShortcut::ShowBookmarks), // Shift+O
+        188 if primary => Some(BrowserShortcut::ShowSettings), // Ctrl+,
         74 if primary && shift => Some(BrowserShortcut::OpenDownloadsDirectory), // Shift+J
         74 if primary => Some(BrowserShortcut::ShowDownloads), // J
         _ => None,
@@ -370,6 +372,18 @@ wrap_input_handler! {
                     };
                     load_internal_page(browser, &self.internal_pages, bookmarks_url);
                 }
+                BrowserShortcut::ShowSettings => {
+                    let settings_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        resources::settings_page_url(session_context.settings())
+                    };
+                    load_internal_page(browser, &self.internal_pages, settings_url);
+                }
                 BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
@@ -553,6 +567,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(79, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::ShowBookmarks)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(188, MODIFIER_PRIMARY)),
+            Some(BrowserShortcut::ShowSettings)
         );
     }
 

@@ -1,5 +1,6 @@
 use cef::*;
 use session_browser_core::{
+    core::settings::{BrowserSettings, Theme},
     data::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
 };
@@ -40,6 +41,167 @@ pub fn bookmarks_page_url(bookmarks: &[Bookmark], can_edit: bool) -> String {
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
+}
+
+/// Build the browser settings page from the validated persistent settings.
+pub fn settings_page_url(settings: &BrowserSettings) -> String {
+    let html = settings_page_html(settings);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn settings_page_html(settings: &BrowserSettings) -> String {
+    let theme_options = [
+        (Theme::Dark, "dark", "Тёмная"),
+        (Theme::Light, "light", "Светлая"),
+        (Theme::System, "system", "Как в системе"),
+    ]
+    .iter()
+    .map(|(theme, value, label)| setting_option("theme", value, label, settings.theme == *theme))
+    .collect::<String>();
+
+    let language_options = [
+        ("ru", "Русский", settings.language == "ru"),
+        ("en", "English", settings.language == "en"),
+    ]
+    .iter()
+    .map(|(value, label, active)| setting_option("language", value, label, *active))
+    .collect::<String>();
+
+    let accent_options = [
+        ("8999f7", "Лавандовый"),
+        ("5dbb9b", "Зелёный"),
+        ("d98bd6", "Розовый"),
+        ("e0a34a", "Янтарный"),
+        ("5ca8db", "Голубой"),
+    ]
+    .iter()
+    .map(|(value, label)| {
+        setting_option(
+            "accent",
+            value,
+            label,
+            settings.accent_color.eq_ignore_ascii_case(&format!("#{value}")),
+        )
+    })
+    .collect::<String>();
+
+    let boolean_options = [
+        ("sidebar", "Боковая панель", settings.sidebar_enabled),
+        ("player", "Мини-плеер", settings.player_enabled),
+        ("widgets", "Виджеты стартовой страницы", settings.widgets_enabled),
+        ("bookmarks-bar", "Панель закладок", settings.bookmarks_bar_enabled),
+        ("clock", "Часы на стартовой странице", settings.show_clock),
+        ("clock-seconds", "Показывать секунды", settings.show_clock_seconds),
+        ("battery", "Индикатор батареи", settings.show_battery),
+        ("keep-signed-in", "Сохранять вход на сайты", settings.keep_signed_in),
+        ("open-start-page", "Открывать стартовую страницу при запуске", settings.open_start_page_on_startup),
+        ("check-updates", "Проверять обновления при запуске", settings.check_updates_on_start),
+        ("auto-suspend", "Автоматически приостанавливать неактивные вкладки", settings.auto_suspend_enabled),
+    ]
+    .iter()
+    .map(|(field, label, enabled)| setting_toggle(field, label, *enabled))
+    .collect::<String>();
+
+    let suspend_options = [5u16, 15, 30, 60, 120]
+        .iter()
+        .map(|minutes| {
+            setting_option(
+                "auto-suspend-minutes",
+                &minutes.to_string(),
+                &format!("{minutes} мин"),
+                settings.auto_suspend_minutes == *minutes,
+            )
+        })
+        .collect::<String>();
+
+    let width_options = [280u16, 320, 380, 460, 560, 680]
+        .iter()
+        .map(|width| {
+            setting_option(
+                "side-panel-width",
+                &width.to_string(),
+                &format!("{width} px"),
+                settings.side_panel_width == *width,
+            )
+        })
+        .collect::<String>();
+
+    let split_options = [
+        ("0_4", "40 / 60", settings.split_ratio == 0.4),
+        ("0_5", "50 / 50", settings.split_ratio == 0.5),
+        ("0_6", "60 / 40", settings.split_ratio == 0.6),
+    ]
+    .iter()
+    .map(|(value, label, active)| setting_option("split-ratio", value, label, *active))
+    .collect::<String>();
+
+    format!(r#"<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Настройки — {{session::browser}} [R]</title>
+<style>
+:root {{ color-scheme: dark; font-family: Segoe UI, sans-serif; background: #11131a; color: #eef0f7; --accent: {}; }}
+body {{ max-width: 980px; margin: 36px auto; padding: 0 24px 48px; }}
+h1 {{ font-size: 30px; margin: 0 0 8px; }}
+.subtitle {{ color: #a7adbf; margin: 0 0 26px; }}
+section {{ padding: 18px 20px; margin: 14px 0; border: 1px solid #343949; border-radius: 14px; background: #1b1f2a; }}
+h2 {{ margin: 0 0 14px; font-size: 17px; }}
+.setting {{ display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 11px 0; border-top: 1px solid #303545; }}
+.setting:first-of-type {{ border-top: 0; }}
+.label {{ font-size: 14px; }}
+.options {{ display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }}
+.option {{ display: inline-block; padding: 7px 10px; border: 1px solid #4a5266; border-radius: 9px; color: #c8cee0; font-size: 12px; text-decoration: none; }}
+.option.active {{ border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, #1b1f2a); color: white; }}
+.option:hover {{ border-color: var(--accent); }}
+.note {{ color: #929bb0; font-size: 12px; line-height: 1.5; }}
+@media (max-width: 700px) {{ .setting {{ align-items: flex-start; flex-direction: column; }} .options {{ justify-content: flex-start; }} }}
+</style>
+</head>
+<body>
+<h1>Настройки</h1>
+<p class="subtitle">Параметры сохраняются в локальном профиле браузера.</p>
+<section><h2>Внешний вид</h2>
+<div class="setting"><span class="label">Тема</span><div class="options">{theme_options}</div></div>
+<div class="setting"><span class="label">Язык</span><div class="options">{language_options}</div></div>
+<div class="setting"><span class="label">Акцентный цвет</span><div class="options">{accent_options}</div></div>
+</section>
+<section><h2>Интерфейс</h2>{boolean_options}
+<div class="setting"><span class="label">Ширина боковой панели</span><div class="options">{width_options}</div></div>
+<div class="setting"><span class="label">Разделение боковой панели</span><div class="options">{split_options}</div></div>
+</section>
+<section><h2>Производительность и запуск</h2>
+<div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
+<p class="note">Значение интервала сохраняется; автоматическое управление жизненным циклом CEF-вкладок будет подключено отдельным этапом. Сохранение входа управляет постоянством профилей Chromium. Настройки не изменяют анонимные профили.</p>
+</section>
+</body>
+</html>"#,
+        escape_html(&settings.accent_color),
+    )
+}
+
+fn setting_option(field: &str, value: &str, label: &str, active: bool) -> String {
+    let state = if active { " active" } else { "" };
+    format!(
+        "<a class=\\"option{state}\\" href=\\"https://session-browser.invalid/settings/set/{}/{}\\">{}</a>",
+        escape_html(field),
+        escape_html(value),
+        escape_html(label),
+    )
+}
+
+fn setting_toggle(field: &str, label: &str, enabled: bool) -> String {
+    let (value, caption) = if enabled { ("0", "Выкл.") } else { ("1", "Вкл.") };
+    let state = if enabled { "включено" } else { "выключено" };
+    format!(
+        "<div class=\\"setting\\"><span class=\\"label\\">{}</span><div class=\\"options\\"><span class=\\"note\\">{state}</span><a class=\\"option\\" href=\\"https://session-browser.invalid/settings/set/{}/{}\\">{caption}</a></div></div>",
+        escape_html(label),
+        escape_html(field),
+        value,
+    )
 }
 
 fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
@@ -335,6 +497,29 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
+
+    #[test]
+    fn settings_page_renders_current_preferences_and_browser_owned_actions() {
+        let settings = BrowserSettings {
+            theme: Theme::Light,
+            language: "en".into(),
+            accent_color: "#5dbb9b".into(),
+            sidebar_enabled: false,
+            auto_suspend_enabled: true,
+            side_panel_width: 460,
+            ..Default::default()
+        };
+        let html = settings_page_html(&settings);
+        assert!(html.contains("Настройки"));
+        assert!(html.contains("settings/set/theme/light"));
+        assert!(html.contains("settings/set/language/en"));
+        assert!(html.contains("settings/set/accent/5dbb9b"));
+        assert!(html.contains("settings/set/sidebar/1"));
+        assert!(html.contains("settings/set/auto-suspend/0"));
+        assert!(html.contains("settings/set/side-panel-width/460"));
+        assert!(html.contains("settings/set/auto-suspend-minutes/30"));
+        assert!(!html.contains("javascript:"));
+    }
 
     #[test]
     fn start_page_renders_bookmarks_and_recent_history_as_escaped_links() {
