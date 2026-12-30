@@ -46,6 +46,7 @@ enum BrowserShortcut {
     ShowSettings,
     ShowAccounts,
     ShowGroups,
+    ShowPasswordVault,
     FindInPage,
     ShowSitePermissions,
     OpenDownloadsDirectory,
@@ -105,6 +106,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         84 if primary => Some(BrowserShortcut::NewTab), // Ctrl+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         70 if primary => Some(BrowserShortcut::FindInPage), // F
+        76 if primary && shift => Some(BrowserShortcut::ShowPasswordVault), // Ctrl+Shift+L
         80 if primary && shift => Some(BrowserShortcut::ShowSitePermissions), // Ctrl+Shift+P
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
@@ -617,6 +619,29 @@ wrap_input_handler! {
                     load_internal_page(browser, &self.internal_pages, groups_url);
                 }
                 BrowserShortcut::FindInPage => show_find_bar(browser),
+                BrowserShortcut::ShowPasswordVault => {
+                    let page_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        if session_context.is_anonymous_tab(&self.tab_id) {
+                            resources::password_vault_page_url(None, &[], None)
+                        } else {
+                            let vault = session_context.password_vault();
+                            let status = vault.status();
+                            let entries = if status.unlocked {
+                                vault.entries().unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+                            resources::password_vault_page_url(Some(&status), &entries, None)
+                        }
+                    };
+                    load_internal_page(browser, &self.internal_pages, page_url);
+                }
                 BrowserShortcut::OpenDownloadsDirectory => {
                     if let Err(error) = open_downloads_directory() {
                         eprintln!("Failed to open the downloads directory: {error}");
@@ -832,6 +857,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(65, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
             Some(BrowserShortcut::ShowGroups)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(76, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ShowPasswordVault)
         );
     }
 

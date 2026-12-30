@@ -13,7 +13,7 @@ use scrypt::{scrypt, Params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use url::Url;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const PASSWORD_VAULT_FORMAT: &str = "PSB-PASSWORD-VAULT";
 pub const PASSWORD_VAULT_VERSION: u32 = 1;
@@ -410,6 +410,7 @@ impl PasswordVault {
         let now = now_unix_ms();
         if let Some(index) = existing_index {
             if let Some(password) = password {
+                self.entries[index].password.zeroize();
                 self.entries[index].password = password.to_owned();
             }
             self.entries[index].origin = origin;
@@ -700,17 +701,17 @@ pub fn parse_password_csv(
 
     let mut imported = Vec::new();
     for row in rows.iter().skip(1) {
-        let password = row.get(password_column).map(String::as_str).unwrap_or_default();
+        let password = row.get(password_column).map(|value| value.as_str()).unwrap_or_default();
         if password.is_empty() || password.chars().count() > 4096 {
             continue;
         }
-        let raw_origin = row.get(url_column).map(String::as_str).unwrap_or_default();
+        let raw_origin = row.get(url_column).map(|value| value.as_str()).unwrap_or_default();
         let Ok(origin) = normalize_origin(raw_origin) else {
             continue;
         };
         let username = username_column
             .and_then(|index| row.get(index))
-            .cloned()
+            .map(|value| value.as_str().to_owned())
             .unwrap_or_default();
         if username.chars().count() > 254 {
             continue;
@@ -735,10 +736,10 @@ pub fn parse_password_csv(
     Ok(imported)
 }
 
-fn parse_csv_rows(csv: &str) -> Result<Vec<Vec<String>>, PasswordVaultError> {
+fn parse_csv_rows(csv: &str) -> Result<Vec<Vec<Zeroizing<String>>>, PasswordVaultError> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
-    let mut cell = String::new();
+    let mut cell = Zeroizing::new(String::new());
     let mut quoted = false;
     let mut after_quote = false;
     let source = csv.strip_prefix('\u{feff}').unwrap_or(csv);
@@ -763,14 +764,14 @@ fn parse_csv_rows(csv: &str) -> Result<Vec<Vec<String>>, PasswordVaultError> {
         if after_quote {
             match character {
                 ',' => {
-                    row.push(std::mem::take(&mut cell));
+                    row.push(Zeroizing::new(std::mem::take(&mut *cell)));
                     after_quote = false;
                 }
                 '\n' | '\r' => {
                     if character == '\r' && chars.peek() == Some(&'\n') {
                         chars.next();
                     }
-                    row.push(std::mem::take(&mut cell));
+                    row.push(Zeroizing::new(std::mem::take(&mut *cell)));
                     if row.iter().any(|value| !value.is_empty()) {
                         rows.push(std::mem::take(&mut row));
                         if rows.len() > MAX_PASSWORD_VAULT_ENTRIES + 1 {
@@ -790,12 +791,12 @@ fn parse_csv_rows(csv: &str) -> Result<Vec<Vec<String>>, PasswordVaultError> {
         match character {
             '"' if cell.is_empty() => quoted = true,
             '"' => return Err(PasswordVaultError::CsvMalformed),
-            ',' => row.push(std::mem::take(&mut cell)),
+            ',' => row.push(Zeroizing::new(std::mem::take(&mut *cell))),
             '\n' | '\r' => {
                 if character == '\r' && chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                row.push(std::mem::take(&mut cell));
+                row.push(Zeroizing::new(std::mem::take(&mut *cell)));
                 if row.iter().any(|value| !value.is_empty()) {
                     rows.push(std::mem::take(&mut row));
                     if rows.len() > MAX_PASSWORD_VAULT_ENTRIES + 1 {
@@ -813,7 +814,7 @@ fn parse_csv_rows(csv: &str) -> Result<Vec<Vec<String>>, PasswordVaultError> {
         return Err(PasswordVaultError::CsvMalformed);
     }
     if !cell.is_empty() || !row.is_empty() || after_quote {
-        row.push(cell);
+        row.push(Zeroizing::new(std::mem::take(&mut *cell)));
         if row.iter().any(|value| !value.is_empty()) {
             rows.push(row);
         }

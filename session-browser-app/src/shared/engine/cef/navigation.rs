@@ -11,6 +11,7 @@ use url::Url;
 use session_browser_core::{
     core::settings::{SearchProvider, Theme},
     data::{downloads::sanitize_download_file_name, DownloadStatus},
+    data::password_vault::MAX_PASSWORD_CSV_BYTES,
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
     permissions::{PermissionDecision, PermissionName, canonical_origin},
 };
@@ -26,6 +27,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+use zeroize::Zeroize;
 
 wrap_request_handler! {
     pub(super) struct SessionNavigationRequestHandler {
@@ -282,6 +284,105 @@ wrap_request_handler! {
                         }
                     }
                 }
+                return 1;
+            }
+
+            if url == "https://session-browser.invalid/vault/open" {
+                let authorized = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if authorized {
+                    match password_vault_page_for_tab(&self.session_context, &self.tab_id, None) {
+                        Ok(page_url) => {
+                            if let Ok(mut pages) = self.internal_pages.lock() {
+                                if pages.len() >= 8 && !pages.contains(&page_url) {
+                                    pages.clear();
+                                }
+                                pages.insert(page_url.clone());
+                            }
+                            if let Some(frame) = frame {
+                                let page_url = CefString::from(page_url.as_str());
+                                frame.load_url(Some(&page_url));
+                            }
+                        }
+                        Err(error) => eprintln!("Could not open password vault: {error}"),
+                    }
+                }
+                return 1;
+            }
+
+            if let Some(action) = parse_password_vault_action(&url) {
+                let source_is_registered = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if source_is_registered {
+                    let method = CefString::from(&request.method()).to_string();
+                    let content_type_name = CefString::from("Content-Type");
+                    let content_type =
+                        CefString::from(&request.header_by_name(Some(&content_type_name))).to_string();
+                    if method.eq_ignore_ascii_case("POST")
+                        && content_type
+                            .to_ascii_lowercase()
+                            .starts_with("application/x-www-form-urlencoded")
+                    {
+                        if let Some(mut body) = read_vault_post_body(request) {
+                            let mut fields = parse_vault_form_fields(&body, action);
+                            body.zeroize();
+                            if let Some(fields) = fields.as_mut() {
+                                let result = apply_password_vault_action(
+                                    &self.session_context,
+                                    &self.tab_id,
+                                    action,
+                                    fields,
+                                );
+                                let page_url = match result {
+                                    Ok(page_url) => page_url,
+                                    Err(error) => {
+                                        eprintln!("Password vault action rejected: {error}");
+                                        let notice = "Операция не выполнена. Проверьте данные и состояние хранилища.";
+                                        password_vault_page_for_tab(
+                                            &self.session_context,
+                                            &self.tab_id,
+                                            Some(notice),
+                                        )
+                                        .unwrap_or_else(|page_error| {
+                                            eprintln!("Could not render password vault: {page_error}");
+                                            resources::password_vault_page_url(None, &[], Some(notice))
+                                        })
+                                    }
+                                };
+                                if let Ok(mut pages) = self.internal_pages.lock() {
+                                    if pages.len() >= 8 && !pages.contains(&page_url) {
+                                        pages.clear();
+                                    }
+                                    pages.insert(page_url.clone());
+                                }
+                                if let Some(frame) = frame {
+                                    let page_url = CefString::from(page_url.as_str());
+                                    frame.load_url(Some(&page_url));
+                                }
+                            }
+                        }
+                    }
+                }
+                // Vault actions are one-shot and may only originate from the
+                // registered browser-owned manager page. Never load the route.
                 return 1;
             }
 
@@ -1481,6 +1582,356 @@ enum HistoryClearScope {
     All,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PasswordVaultAction {
+    Setup,
+    Unlock,
+    Lock,
+    Save,
+    Delete,
+    Import,
+    ChangeMasterPassword,
+}
+
+fn parse_password_vault_action(url: &str) -> Option<PasswordVaultAction> {
+    match url {
+        "https://session-browser.invalid/vault/setup" => Some(PasswordVaultAction::Setup),
+        "https://session-browser.invalid/vault/unlock" => Some(PasswordVaultAction::Unlock),
+        "https://session-browser.invalid/vault/lock" => Some(PasswordVaultAction::Lock),
+        "https://session-browser.invalid/vault/save" => Some(PasswordVaultAction::Save),
+        "https://session-browser.invalid/vault/delete" => Some(PasswordVaultAction::Delete),
+        "https://session-browser.invalid/vault/import" => Some(PasswordVaultAction::Import),
+        "https://session-browser.invalid/vault/change-master-password" => {
+            Some(PasswordVaultAction::ChangeMasterPassword)
+        }
+        _ => None,
+    }
+}
+
+struct SensitiveFormFields(HashMap<String, String>);
+
+impl SensitiveFormFields {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+}
+
+impl Drop for SensitiveFormFields {
+    fn drop(&mut self) {
+        for value in self.0.values_mut() {
+            value.zeroize();
+        }
+    }
+}
+
+fn read_vault_post_body(request: &Request) -> Option<String> {
+    let post_data = request.post_data()?;
+    if post_data.has_excluded_elements() != 0 || post_data.element_count() != 1 {
+        return None;
+    }
+
+    let mut elements = Vec::new();
+    post_data.elements(Some(&mut elements));
+    if elements.len() != 1 {
+        return None;
+    }
+    let element = elements.pop().flatten()?;
+    if element.get_type() != PostdataelementType::BYTES {
+        return None;
+    }
+
+    let byte_count = element.bytes_count();
+    let max_encoded = MAX_PASSWORD_CSV_BYTES
+        .saturating_mul(3)
+        .saturating_add(64 * 1024);
+    if byte_count == 0 || byte_count > max_encoded {
+        return None;
+    }
+
+    let mut bytes = vec![0u8; byte_count];
+    let read = element.bytes(byte_count, bytes.as_mut_ptr());
+    if read != byte_count {
+        bytes.zeroize();
+        return None;
+    }
+    match String::from_utf8(bytes) {
+        Ok(body) => Some(body),
+        Err(error) => {
+            let mut bytes = error.into_bytes();
+            bytes.zeroize();
+            None
+        }
+    }
+}
+
+fn parse_vault_form_fields(
+    body: &str,
+    action: PasswordVaultAction,
+) -> Option<SensitiveFormFields> {
+    let allowed: &[&str] = match action {
+        PasswordVaultAction::Setup => &["master_password", "confirm_password"],
+        PasswordVaultAction::Unlock => &["master_password"],
+        PasswordVaultAction::Lock => &["confirm"],
+        PasswordVaultAction::Save => &["id", "origin", "title", "username", "password"],
+        PasswordVaultAction::Delete => &["id"],
+        PasswordVaultAction::Import => &["csv"],
+        PasswordVaultAction::ChangeMasterPassword => &["new_master_password", "confirm_password"],
+    };
+    let max_encoded_body = MAX_PASSWORD_CSV_BYTES
+        .saturating_mul(3)
+        .saturating_add(64 * 1024);
+    if body.is_empty() || body.len() > max_encoded_body {
+        return None;
+    }
+
+    let mut fields = HashMap::new();
+    for pair in body.split('&') {
+        let Some((raw_key, raw_value)) = pair.split_once('=') else {
+            zeroize_form_fields(&mut fields);
+            return None;
+        };
+        let Some(key) = decode_vault_form_component(raw_key, 64, false) else {
+            zeroize_form_fields(&mut fields);
+            return None;
+        };
+        let Some(max_value) = allowed.contains(&key.as_str()).then(|| {
+            if action == PasswordVaultAction::Import && key == "csv" {
+                MAX_PASSWORD_CSV_BYTES
+            } else {
+                4096
+            }
+        }) else {
+            zeroize_form_fields(&mut fields);
+            return None;
+        };
+        let allow_csv_controls = action == PasswordVaultAction::Import && key == "csv";
+        let Some(value) = decode_vault_form_component(raw_value, max_value, allow_csv_controls)
+        else {
+            zeroize_form_fields(&mut fields);
+            return None;
+        };
+        if fields.insert(key, value).is_some() {
+            zeroize_form_fields(&mut fields);
+            return None;
+        }
+    }
+
+    if fields.len() != allowed.len() {
+        zeroize_form_fields(&mut fields);
+        return None;
+    }
+    Some(SensitiveFormFields(fields))
+}
+
+fn decode_vault_form_component(
+    value: &str,
+    max_bytes: usize,
+    allow_csv_controls: bool,
+) -> Option<String> {
+    if value.len() > max_bytes.saturating_mul(3).saturating_add(8) {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len().min(max_bytes));
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            b'%' => {
+                let Some(high) = bytes.get(index + 1).copied() else {
+                    decoded.zeroize();
+                    return None;
+                };
+                let Some(low) = bytes.get(index + 2).copied() else {
+                    decoded.zeroize();
+                    return None;
+                };
+                let Some(high) = (high as char).to_digit(16).map(|value| value as u8) else {
+                    decoded.zeroize();
+                    return None;
+                };
+                let Some(low) = (low as char).to_digit(16).map(|value| value as u8) else {
+                    decoded.zeroize();
+                    return None;
+                };
+                decoded.push((high << 4) | low);
+                index += 3;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+        if decoded.len() > max_bytes {
+            decoded.zeroize();
+            return None;
+        }
+    }
+
+    let mut decoded = match String::from_utf8(decoded) {
+        Ok(value) => value,
+        Err(error) => {
+            let mut bytes = error.into_bytes();
+            bytes.zeroize();
+            return None;
+        }
+    };
+    let invalid_control = decoded.chars().any(|character| {
+        character.is_control()
+            && !(allow_csv_controls && matches!(character, '\r' | '\n' | '\t'))
+    });
+    if invalid_control {
+        decoded.zeroize();
+        return None;
+    }
+    Some(decoded)
+}
+
+fn zeroize_form_fields(fields: &mut HashMap<String, String>) {
+    for value in fields.values_mut() {
+        value.zeroize();
+    }
+}
+
+fn required_vault_field<'a>(
+    fields: &'a SensitiveFormFields,
+    name: &str,
+) -> Result<&'a str, std::io::Error> {
+    fields.get(name).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "password vault form is incomplete")
+    })
+}
+
+fn password_vault_page_for_tab(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    notice: Option<&str>,
+) -> Result<String, Box<dyn Error>> {
+    let (status, entries) = {
+        let guard = session_context
+            .lock()
+            .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+        let context = guard
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+        if context.is_anonymous_tab(tab_id) {
+            return Ok(resources::password_vault_page_url(None, &[], notice));
+        }
+        let vault = context.password_vault();
+        let status = vault.status();
+        let entries = if status.unlocked {
+            vault.entries()?
+        } else {
+            Vec::new()
+        };
+        (status, entries)
+    };
+    Ok(resources::password_vault_page_url(Some(&status), &entries, notice))
+}
+
+fn apply_password_vault_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    action: PasswordVaultAction,
+    fields: &SensitiveFormFields,
+) -> Result<String, Box<dyn Error>> {
+    let store = {
+        let guard = session_context
+            .lock()
+            .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+        let context = guard
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+        if context.is_anonymous_tab(tab_id) {
+            return Ok(resources::password_vault_page_url(
+                None,
+                &[],
+                Some("Хранилище паролей недоступно в анонимном режиме."),
+            ));
+        }
+        context.password_vault().clone()
+    };
+
+    let notice = match action {
+        PasswordVaultAction::Setup => {
+            let master = required_vault_field(fields, "master_password")?;
+            let confirmation = required_vault_field(fields, "confirm_password")?;
+            if master != confirmation {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "master password confirmation does not match",
+                ).into());
+            }
+            store.setup(master)?;
+            "Защищённое хранилище создано.".to_owned()
+        }
+        PasswordVaultAction::Unlock => {
+            store.unlock(required_vault_field(fields, "master_password")?)?;
+            "Хранилище разблокировано.".to_owned()
+        }
+        PasswordVaultAction::Lock => {
+            if required_vault_field(fields, "confirm")? != "lock" {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid lock confirmation",
+                ).into());
+            }
+            store.lock();
+            "Хранилище заблокировано.".to_owned()
+        }
+        PasswordVaultAction::Save => {
+            let id = required_vault_field(fields, "id")?;
+            let id = (!id.is_empty()).then_some(id);
+            store.save_credential(
+                id,
+                required_vault_field(fields, "origin")?,
+                required_vault_field(fields, "title")?,
+                required_vault_field(fields, "username")?,
+                Some(required_vault_field(fields, "password")?),
+            )?;
+            "Учётные данные сохранены.".to_owned()
+        }
+        PasswordVaultAction::Delete => {
+            store.delete_credential(required_vault_field(fields, "id")?)?;
+            "Запись удалена.".to_owned()
+        }
+        PasswordVaultAction::Import => {
+            let report = store.import_csv(required_vault_field(fields, "csv")?)?;
+            format!(
+                "Импорт завершён: добавлено {}, обновлено {}, пропущено {}.",
+                report.added, report.updated, report.skipped
+            )
+        }
+        PasswordVaultAction::ChangeMasterPassword => {
+            let master = required_vault_field(fields, "new_master_password")?;
+            let confirmation = required_vault_field(fields, "confirm_password")?;
+            if master != confirmation {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "master password confirmation does not match",
+                ).into());
+            }
+            store.change_master_password(master)?;
+            "Мастер-пароль изменён.".to_owned()
+        }
+    };
+
+    let status = store.status();
+    let entries = if status.unlocked {
+        store.entries()?
+    } else {
+        Vec::new()
+    };
+    Ok(resources::password_vault_page_url(
+        Some(&status),
+        &entries,
+        Some(&notice),
+    ))
+}
+
 fn is_authorized_action_source(
     frame_url: &str,
     is_main_frame: bool,
@@ -1920,5 +2371,86 @@ fn apply_library_action(
                 true,
             ))
         }
+    }
+}
+
+
+#[cfg(test)]
+mod password_vault_route_tests {
+    use super::*;
+
+    #[test]
+    fn vault_open_route_is_secret_free_and_exact() {
+        assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/open"),
+            None
+        );
+        assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/open?password=secret"),
+            None
+        );
+    }
+
+    #[test]
+    fn password_vault_routes_are_exact_and_do_not_accept_query_parameters() {
+        assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/setup"),
+            Some(PasswordVaultAction::Setup)
+        );
+        assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/change-master-password"),
+            Some(PasswordVaultAction::ChangeMasterPassword)
+        );
+        assert_eq!(
+            parse_password_vault_action("https://session-browser.invalid/vault/unlock?password=secret"),
+            None
+        );
+        assert_eq!(
+            parse_password_vault_action("https://attacker.invalid/vault/lock"),
+            None
+        );
+    }
+
+    #[test]
+    fn vault_form_parser_requires_exact_fields_and_rejects_duplicate_values() {
+        let parsed = parse_vault_form_fields(
+            "master_password=ten%2Bchars%21&confirm_password=ten%2Bchars%21",
+            PasswordVaultAction::Setup,
+        ).unwrap();
+        assert_eq!(parsed.get("master_password"), Some("ten+chars!"));
+        assert_eq!(parsed.get("confirm_password"), Some("ten+chars!"));
+
+        assert!(parse_vault_form_fields(
+            "master_password=one&master_password=two&confirm_password=two",
+            PasswordVaultAction::Setup,
+        ).is_none());
+        assert!(parse_vault_form_fields(
+            "master_password=one",
+            PasswordVaultAction::Setup,
+        ).is_none());
+    }
+
+    #[test]
+    fn vault_csv_form_parser_preserves_multiline_and_quoted_commas() {
+        let body = "csv=name%2Curl%2Cusername%2Cpassword%0D%0A%22Example%2C%20Inc%22%2Chttps%3A%2F%2Fexample.com%2Calice%2Csecret%0D%0A";
+        let parsed = parse_vault_form_fields(body, PasswordVaultAction::Import).unwrap();
+        assert_eq!(
+            parsed.get("csv"),
+            Some("name,url,username,password\r\n\"Example, Inc\",https://example.com,alice,secret\r\n")
+        );
+    }
+
+    #[test]
+    fn vault_form_parser_rejects_unsupported_controls_and_oversized_csv() {
+        assert!(parse_vault_form_fields(
+            "master_password=abc%00def&confirm_password=abc%00def",
+            PasswordVaultAction::Setup,
+        ).is_none());
+
+        let oversized = format!(
+            "csv={}",
+            "x".repeat(MAX_PASSWORD_CSV_BYTES.saturating_add(1))
+        );
+        assert!(parse_vault_form_fields(&oversized, PasswordVaultAction::Import).is_none());
     }
 }

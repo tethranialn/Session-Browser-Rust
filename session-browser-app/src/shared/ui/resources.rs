@@ -1,4 +1,6 @@
 use cef::*;
+use crate::shared::storage::PasswordVaultStatus;
+use session_browser_core::data::PasswordVaultEntrySummary;
 use session_browser_core::{
     accounts::AccountStore,
     core::settings::{BrowserSettings, Theme},
@@ -54,6 +56,127 @@ pub fn bookmarks_page_url(bookmarks: &[Bookmark], can_edit: bool) -> String {
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
+}
+
+/// Build the password-vault manager. Password values are never rendered into
+/// this page; credential mutations are submitted only via POST form bodies.
+pub fn password_vault_page_url(
+    status: Option<&PasswordVaultStatus>,
+    entries: &[PasswordVaultEntrySummary],
+    notice: Option<&str>,
+) -> String {
+    let html = password_vault_page_html(status, entries, notice);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn password_vault_page_html(
+    status: Option<&PasswordVaultStatus>,
+    entries: &[PasswordVaultEntrySummary],
+    notice: Option<&str>,
+) -> String {
+    let notice = notice
+        .map(|message| format!("<p class=\"notice\">{}</p>", escape_html(message)))
+        .unwrap_or_default();
+
+    let content = match status {
+        None => "<section class=\"card\"><h2>Недоступно в анонимном режиме</h2><p>Хранилище паролей доступно только в обычном профиле.</p></section>".to_owned(),
+        Some(status) if !status.configured => r#"
+<section class="card">
+  <h2>Создать хранилище</h2>
+  <p>Придумайте мастер-пароль длиной не менее 10 символов. Он не сохраняется в открытом виде.</p>
+  <form method="post" action="https://session-browser.invalid/vault/setup">
+    <label>Мастер-пароль<input type="password" name="master_password" minlength="10" maxlength="1024" autocomplete="new-password" required></label>
+    <label>Повторите пароль<input type="password" name="confirm_password" minlength="10" maxlength="1024" autocomplete="new-password" required></label>
+    <button type="submit">Создать защищённое хранилище</button>
+  </form>
+</section>"#.to_owned(),
+        Some(status) if !status.unlocked => r#"
+<section class="card">
+  <h2>Разблокировать хранилище</h2>
+  <p>Секреты остаются зашифрованными, пока хранилище заблокировано.</p>
+  <form method="post" action="https://session-browser.invalid/vault/unlock">
+    <label>Мастер-пароль<input type="password" name="master_password" maxlength="1024" autocomplete="current-password" required></label>
+    <button type="submit">Разблокировать</button>
+  </form>
+</section>"#.to_owned(),
+        Some(status) => {
+            let rows = if entries.is_empty() {
+                "<p class=\"empty\">Сохранённых учётных данных пока нет.</p>".to_owned()
+            } else {
+                entries.iter().map(|entry| {
+                    let id = escape_html(&entry.id);
+                    format!(
+                        r#"<article class="entry"><div><strong>{}</strong><small>{}</small><span>{}</span></div><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></article>"#,
+                        escape_html(&entry.title),
+                        escape_html(&entry.origin),
+                        escape_html(&entry.username),
+                        id,
+                    )
+                }).collect::<String>()
+            };
+            format!(r#"
+<section class="card status"><div><h2>Хранилище разблокировано</h2><p>{} записей · автоблокировка через {} минут бездействия</p></div><form method="post" action="https://session-browser.invalid/vault/lock"><input type="hidden" name="confirm" value="lock"><button type="submit">Заблокировать</button></form></section>
+<section class="card"><h2>Сохранённые пароли</h2>{rows}</section>
+<section class="card">
+  <h2>Добавить или обновить учётные данные</h2>
+  <p>Запись с тем же сайтом и логином обновится. Пароль не появится в списке.</p>
+  <form method="post" action="https://session-browser.invalid/vault/save">
+    <input type="hidden" name="id" value="">
+    <label>Сайт<input type="text" name="origin" placeholder="https://example.com" maxlength="2048" required></label>
+    <label>Название<input type="text" name="title" maxlength="120" placeholder="Рабочая учётная запись"></label>
+    <label>Логин<input type="text" name="username" maxlength="254" autocomplete="off" required></label>
+    <label>Пароль<input type="password" name="password" maxlength="4096" autocomplete="new-password" required></label>
+    <button type="submit">Сохранить пароль</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Импорт из CSV</h2>
+  <p>Поддерживаются экспорты Chromium/Chrome и Firefox с колонками URL, Username и Password.</p>
+  <form method="post" action="https://session-browser.invalid/vault/import">
+    <label>CSV-файл (до 20 МиБ)<textarea name="csv" rows="8" spellcheck="false" required></textarea></label>
+    <button type="submit">Импортировать</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Сменить мастер-пароль</h2>
+  <form method="post" action="https://session-browser.invalid/vault/change-master-password">
+    <label>Новый мастер-пароль<input type="password" name="new_master_password" minlength="10" maxlength="1024" autocomplete="new-password" required></label>
+    <label>Повторите пароль<input type="password" name="confirm_password" minlength="10" maxlength="1024" autocomplete="new-password" required></label>
+    <button type="submit">Изменить мастер-пароль</button>
+  </form>
+</section>"#,
+                status.count.unwrap_or(entries.len()),
+                status.auto_lock_minutes,
+            )
+        }
+    };
+
+    format!(r#"<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Хранилище паролей — {{session::browser}} [R]</title>
+<style>
+:root{{color-scheme:dark;font-family:Segoe UI,sans-serif;background:#11131a;color:#eef0f7}}
+*{{box-sizing:border-box}}body{{max-width:920px;margin:42px auto;padding:0 22px}}
+h1{{font-size:30px;margin:0 0 8px}}h2{{font-size:18px;margin:0 0 12px}}
+.subtitle{{color:#a7adbf;margin:0 0 24px}}.card{{padding:20px;margin:14px 0;border:1px solid #343949;border-radius:13px;background:#1b1f2a}}
+.notice{{padding:12px 14px;border:1px solid #8a6b35;border-radius:9px;background:#332a1b;color:#ffe0a2}}
+form{{display:grid;gap:12px}}label{{display:grid;gap:6px;color:#c5cada;font-size:13px}}
+input,textarea{{width:100%;padding:10px 12px;border:1px solid #4a5368;border-radius:8px;background:#111722;color:#fff;font:inherit}}
+textarea{{resize:vertical;font-family:Consolas,monospace;font-size:12px}}
+button{{justify-self:start;border:1px solid #596b9b;border-radius:8px;padding:9px 14px;background:#34466f;color:#fff;cursor:pointer;font:inherit}}
+button:hover{{background:#405887}}button.danger{{border-color:#76515a;background:#462b33}}
+.entry{{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:13px 0;border-bottom:1px solid #343949}}
+.entry:last-child{{border-bottom:0}}.entry div{{display:grid;gap:4px;min-width:0}}.entry strong{{overflow-wrap:anywhere}}
+.entry small,.entry span{{color:#a7adbf;overflow-wrap:anywhere}}.entry form{{display:block;flex:0 0 auto}}
+.status{{display:flex;justify-content:space-between;align-items:center;gap:18px}}.status p{{color:#a7adbf;margin:0}}
+.empty{{padding:16px;background:#131722;border-radius:8px;color:#a7adbf}}
+@media(max-width:600px){{body{{margin:24px auto}}.status,.entry{{align-items:stretch;flex-direction:column}}.entry form button{{width:100%}}}}
+</style></head>
+<body><h1>Хранилище паролей</h1><p class="subtitle">AES-256-GCM · мастер-пароль не хранится · автоматическая блокировка</p>
+{notice}{content}
+</body></html>"#)
 }
 
 /// Build the browser settings page from the validated persistent settings.
@@ -247,7 +370,11 @@ fn accounts_page_html(accounts: &[Account], can_edit: bool) -> String {
         accounts.iter().map(|account| render_account(account, can_edit)).collect::<String>()
     };
 
-    let notice = r#"<p class="note">Сейчас здесь хранятся только названия и логины. Автозаполнение и защищённое хранилище паролей ещё не подключены; пароли не запрашиваются и не показываются.</p>"#;
+    let notice = if can_edit {
+        r#"<p class="note">Профили содержат только названия и логины. Секреты сохраняются отдельно в зашифрованном хранилище. <a href="https://session-browser.invalid/vault/open">Открыть хранилище паролей</a>.</p>"#
+    } else {
+        r#"<p class="note">В анонимном режиме профили и хранилище паролей недоступны.</p>"#
+    };
     library_page_html("Профили аккаунтов", &format!("{notice}{create_form}{rows}"))
 }
 
@@ -1085,7 +1212,8 @@ mod tests {
         assert!(html.contains("accounts/remove/account_personal"));
         assert!(html.contains("Personal"));
         assert!(html.contains("user@example.test"));
-        assert!(html.contains("защищённое хранилище паролей ещё не подключены"));
+        assert!(html.contains("vault/open"));
+        assert!(html.contains("зашифрованном хранилище"));
         assert!(!html.contains("opaque-secret-payload"));
         assert!(!html.contains("password="));
 
@@ -1093,6 +1221,7 @@ mod tests {
         assert!(!read_only.contains("accounts/add"));
         assert!(!read_only.contains("accounts/update"));
         assert!(!read_only.contains("accounts/remove/"));
+        assert!(!read_only.contains("vault/open"));
     }
 
     #[test]
@@ -1412,6 +1541,38 @@ mod tests {
         assert!(html.contains("Загрузки скрыты в анонимной вкладке."));
         assert!(!html.contains("private.example"));
         assert!(!html.contains("secret.pdf"));
+    }
+
+    #[test]
+    fn password_vault_page_never_renders_password_material_and_uses_post_forms() {
+        let status = PasswordVaultStatus {
+            configured: true,
+            unlocked: true,
+            count: Some(1),
+            auto_lock_minutes: 10,
+        };
+        let entries = vec![PasswordVaultEntrySummary {
+            id: "vault_0123456789abcdef01234567".to_owned(),
+            origin: "https://example.com".to_owned(),
+            title: "Example <Work>".to_owned(),
+            username: "alice".to_owned(),
+            created_at_unix_ms: 1,
+            updated_at_unix_ms: 2,
+        }];
+        let html = password_vault_page_html(Some(&status), &entries, Some("Saved safely"));
+        assert!(html.contains("method=\"post\""));
+        assert!(html.contains("/vault/save"));
+        assert!(html.contains("/vault/delete"));
+        assert!(html.contains("Example &lt;Work&gt;"));
+        assert!(html.contains("alice"));
+        assert!(!html.contains("password=\""));
+        assert!(!html.contains("not-in-page-secret"));
+        assert!(html.contains("автоблокировка через 10 минут"));
+
+        let private = password_vault_page_html(None, &entries, None);
+        assert!(private.contains("Недоступно в анонимном режиме"));
+        assert!(!private.contains("example.com"));
+        assert!(!private.contains("alice"));
     }
 
     #[test]
