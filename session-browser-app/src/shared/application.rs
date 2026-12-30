@@ -293,7 +293,7 @@ impl WindowTabState {
     }
 }
 
-fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabState>>>) {
+pub(super) fn open_new_tab_in_window(tab_state: &Weak<Mutex<Option<WindowTabState>>>) {
     let Some(cell) = tab_state.upgrade() else {
         return;
     };
@@ -863,6 +863,7 @@ pub(super) fn open_new_browser_window_at_url(
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
+        Weak::new(),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -956,6 +957,7 @@ pub(super) fn open_isolated_group_window(
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
+        Weak::new(),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1047,6 +1049,7 @@ pub(super) fn open_group_in_new_window(
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
+        Weak::new(),
     );
     let mut view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(
@@ -1139,6 +1142,7 @@ pub(super) fn reopen_closed_browser_tab(
         start_page_url,
         session_context.clone(),
         Arc::new(Mutex::new(std::collections::HashSet::new())),
+        Weak::new(),
     );
     let mut browser_view_delegate = SessionBrowserViewDelegate::new(runtime_style);
     let Some(browser_view) = browser_view_create(

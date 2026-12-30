@@ -6,8 +6,8 @@ use super::{
 };
 use cef::*;
 use session_browser_core::navigation::GroupNavigationPolicy;
-use crate::shared::sessions::SessionContext;
-use std::{collections::HashSet, sync::{Arc, Mutex}};
+use crate::shared::{application::WindowTabState, sessions::SessionContext};
+use std::{collections::HashSet, sync::{Arc, Mutex, Weak}};
 
 wrap_client! {
     pub struct SessionBrowserClient {
@@ -17,6 +17,7 @@ wrap_client! {
         start_page_url: String,
         session_context: Arc<Mutex<Option<SessionContext>>>,
         internal_pages: Arc<Mutex<HashSet<String>>>,
+        tab_state: Weak<Mutex<Option<WindowTabState>>>,
     }
 
     impl Client {
@@ -50,6 +51,7 @@ wrap_client! {
             Some(SessionDisplayHandler::new(
                 self.inner.clone(),
                 self.tab_id.clone(),
+                self.tab_state.clone(),
             ))
         }
 
@@ -63,7 +65,11 @@ wrap_client! {
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(SessionLifecycleHandler::new(self.inner.clone()))
+            Some(SessionLifecycleHandler::new(
+                self.inner.clone(),
+                self.tab_id.clone(),
+                self.tab_state.clone(),
+            ))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
@@ -77,6 +83,7 @@ wrap_client! {
                 self.start_page_url.clone(),
                 self.internal_pages.clone(),
                 self.inner.clone(),
+                self.tab_state.clone(),
             ))
         }
     }

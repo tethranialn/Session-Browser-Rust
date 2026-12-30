@@ -1,8 +1,10 @@
 //! CEF keyboard shortcuts that operate on the owning browser tab.
 use crate::shared::{
     application::{
-        open_isolated_group_window, open_new_browser_window, reopen_closed_browser_tab,
+        activate_tab_in_window, close_active_tab_in_window, open_isolated_group_window,
+        open_new_browser_window, open_new_tab_in_window, reopen_closed_browser_tab,
     },
+    application::WindowTabState,
     engine::cef::SessionHandler,
     sessions::SessionContext,
     ui::resources,
@@ -12,7 +14,7 @@ use std::{
     collections::HashSet,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -312,6 +314,7 @@ wrap_input_handler! {
         start_page_url: String,
         internal_pages: Arc<Mutex<HashSet<String>>>,
         inner: Arc<Mutex<SessionHandler>>,
+        tab_state: Weak<Mutex<Option<WindowTabState>>>,
     }
 
     impl InputHandler {
@@ -412,17 +415,16 @@ wrap_input_handler! {
                     );
                 }
                 BrowserShortcut::NewTab => {
-                    // The workspace creates a regular sibling tab. Until the
-                    // native in-window tab strip is wired to CEF Views, each
-                    // tab is hosted in its own top-level window.
-                    if let Some(host) = browser.host() {
-                        open_new_browser_window(
-                            self.session_context.clone(),
-                            self.inner.clone(),
-                            &self.tab_id,
-                            host.runtime_style(),
-                            false,
-                        );
+                    if !open_new_tab_in_window(&self.tab_state) {
+                        if let Some(host) = browser.host() {
+                            open_new_browser_window(
+                                self.session_context.clone(),
+                                self.inner.clone(),
+                                &self.tab_id,
+                                host.runtime_style(),
+                                false,
+                            );
+                        }
                     }
                 }
                 BrowserShortcut::ReopenClosedTab => {
@@ -440,8 +442,10 @@ wrap_input_handler! {
                     browser.stop_load();
                 },
                 BrowserShortcut::CloseWindow => {
-                    if let Some(host) = browser.host() {
-                        host.close_browser(0);
+                    if !close_active_tab_in_window(&self.tab_state) {
+                        if let Some(host) = browser.host() {
+                            host.close_browser(0);
+                        }
                     }
                 }
                 BrowserShortcut::CloseAllWindows => {
@@ -450,18 +454,24 @@ wrap_input_handler! {
                     }
                 }
                 BrowserShortcut::NextBrowserWindow => {
-                    if let Ok(mut inner) = self.inner.lock() {
-                        inner.focus_relative_browser(Some(browser), 1);
+                    if !activate_tab_in_window(&self.tab_state, Some(1), None) {
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.focus_relative_browser(Some(browser), 1);
+                        }
                     }
                 }
                 BrowserShortcut::PreviousBrowserWindow => {
-                    if let Ok(mut inner) = self.inner.lock() {
-                        inner.focus_relative_browser(Some(browser), -1);
+                    if !activate_tab_in_window(&self.tab_state, Some(-1), None) {
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.focus_relative_browser(Some(browser), -1);
+                        }
                     }
                 }
                 BrowserShortcut::FocusBrowserWindow(number) => {
-                    if let Ok(mut inner) = self.inner.lock() {
-                        inner.focus_browser_number(number);
+                    if !activate_tab_in_window(&self.tab_state, None, Some(number)) {
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.focus_browser_number(number);
+                        }
                     }
                 }
                 BrowserShortcut::Home => {
