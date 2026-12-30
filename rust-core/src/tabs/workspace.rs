@@ -1078,6 +1078,7 @@ mod tests {
                 name: String::new(),
                 color: None,
                 domain: Some("not a valid domain".to_owned()),
+                permission_defaults: Default::default(),
                 tabs: Vec::new(),
             }],
         };
@@ -1158,6 +1159,7 @@ mod tests {
                 name: String::new(),
                 color: None,
                 domain: None,
+                permission_defaults: Default::default(),
                 tabs: vec![WorkspaceTabSnapshot {
                     id: "tab_unsafe".to_owned(),
                     url: Some("javascript:alert(1)".to_owned()),
@@ -1179,6 +1181,7 @@ mod tests {
                 name: String::new(),
                 color: None,
                 domain: Some("chat.example".to_owned()),
+                permission_defaults: Default::default(),
                 tabs: vec![WorkspaceTabSnapshot {
                     id: "tab_chat".to_owned(),
                     url: Some("https://attacker.example/".to_owned()),
