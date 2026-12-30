@@ -1032,6 +1032,7 @@ mod tests {
                     id: "tab_unsafe".to_owned(),
                     url: Some("javascript:alert(1)".to_owned()),
                     title: "Unsafe".to_owned(),
+                    pinned: false,
                 }],
             }],
         };
@@ -1052,6 +1053,7 @@ mod tests {
                     id: "tab_chat".to_owned(),
                     url: Some("https://attacker.example/".to_owned()),
                     title: "Outside".to_owned(),
+                    pinned: false,
                 }],
             }],
         };
