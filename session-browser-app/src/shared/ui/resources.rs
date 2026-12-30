@@ -268,14 +268,55 @@ fn history_page_html(history: &[HistoryEntry], show_history: bool) -> String {
 <a href="https://session-browser.invalid/history/clear/week">За неделю</a>
 <a href="https://session-browser.invalid/history/clear/month">За месяц</a>
 <a href="https://session-browser.invalid/history/clear/all">Всю историю</a>
-</nav>"#
+</nav>
+<div class="library-tools">
+<input id="history-filter" type="search" placeholder="Поиск по названию или адресу…" aria-label="Поиск по истории">
+<button id="export-history" type="button">Экспортировать JSON</button>
+<span id="history-count" class="count"></span>
+</div>
+<script>
+(() => {
+  const filter = document.getElementById("history-filter");
+  const rows = Array.from(document.querySelectorAll(".row"));
+  const count = document.getElementById("history-count");
+  const update = () => {
+    const query = filter.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    for (const row of rows) {
+      const match = row.textContent.toLocaleLowerCase().includes(query);
+      row.hidden = !match;
+      if (match) visible += 1;
+    }
+    count.textContent = visible + " из " + rows.length;
+  };
+  filter.addEventListener("input", update);
+  update();
+  document.getElementById("export-history").addEventListener("click", () => {
+    const entries = rows.map(row => {
+      const link = row.querySelector(".entry");
+      return {
+        title: link.querySelector("strong")?.textContent || "",
+        url: link.getAttribute("href") || "",
+        visited: link.querySelector(".meta")?.textContent || ""
+      };
+    });
+    const blob = new Blob([JSON.stringify({ version: 1, entries }, null, 2)], { type: "application/json" });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = "session-browser-history.json";
+    anchor.click();
+    URL.revokeObjectURL(objectUrl);
+  });
+})();
+</script>"#
     } else {
         ""
     };
     let rows = if !show_history {
-        "<p class=\"empty\">История скрыта в анонимной вкладке.</p>".to_owned()
+        r#"<p class="empty">История скрыта в анонимной вкладке.</p>"#.to_owned()
     } else if history.is_empty() {
-        "<p class=\"empty\">История пока пуста.</p>".to_owned()
+        r#"<p class="empty">История пока пуста.</p>"#.to_owned()
     } else {
         history.iter().take(500).map(render_history_entry).collect::<String>()
     };
@@ -297,7 +338,7 @@ fn bookmarks_page_html(bookmarks: &[Bookmark], can_edit: bool) -> String {
     };
 
     let rows = if bookmarks.is_empty() {
-        "<p class=\"empty\">Закладок пока нет. Добавьте страницу выше или нажмите Ctrl+D на сайте.</p>".to_owned()
+        r#"<p class="empty">Закладок пока нет. Добавьте страницу выше или нажмите Ctrl+D на сайте.</p>"#.to_owned()
     } else {
         bookmarks
             .iter()
@@ -307,7 +348,53 @@ fn bookmarks_page_html(bookmarks: &[Bookmark], can_edit: bool) -> String {
             .collect::<String>()
     };
 
-    library_page_html("Закладки", &format!("{create_form}{rows}"))
+    let tools = if can_edit {
+        r#"<div class="library-tools">
+<input id="bookmark-filter" type="search" placeholder="Поиск по названию, адресу или папке…" aria-label="Поиск по закладкам">
+<button id="export-bookmarks" type="button">Экспортировать JSON</button>
+<span id="bookmark-count" class="count"></span>
+</div>
+<script>
+(() => {
+  const filter = document.getElementById("bookmark-filter");
+  const rows = Array.from(document.querySelectorAll(".row"));
+  const count = document.getElementById("bookmark-count");
+  const update = () => {
+    const query = filter.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    for (const row of rows) {
+      const match = row.textContent.toLocaleLowerCase().includes(query);
+      row.hidden = !match;
+      if (match) visible += 1;
+    }
+    count.textContent = visible + " из " + rows.length;
+  };
+  filter.addEventListener("input", update);
+  update();
+  document.getElementById("export-bookmarks").addEventListener("click", () => {
+    const bookmarks = rows.map(row => {
+      const link = row.querySelector(".entry");
+      return {
+        title: link.querySelector("strong")?.textContent || "",
+        url: link.getAttribute("href") || "",
+        folder: link.querySelector(".meta")?.textContent || ""
+      };
+    });
+    const blob = new Blob([JSON.stringify({ version: 1, bookmarks }, null, 2)], { type: "application/json" });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = "session-browser-bookmarks.json";
+    anchor.click();
+    URL.revokeObjectURL(objectUrl);
+  });
+})();
+</script>"#
+    } else {
+        ""
+    };
+
+    library_page_html("Закладки", &format!("{create_form}{tools}{rows}"))
 }
 
 fn library_page_html(title: &str, rows: &str) -> String {
@@ -338,6 +425,10 @@ h1 {{ font-size: 30px; margin-bottom: 8px; }}
 .create-form input, .edit-form input {{ box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #454d61; border-radius: 8px; background: #11131a; color: #eef0f7; font: inherit; font-size: 13px; }}
 .create-form button, .edit-form button {{ padding: 9px 13px; border: 1px solid #6678aa; border-radius: 8px; background: #303b5d; color: #fff; cursor: pointer; }}
 .bookmark-controls {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }}
+.library-tools {{ display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0 16px; }}
+.library-tools input {{ flex: 1 1 240px; min-width: 180px; padding: 10px 12px; border: 1px solid #454d61; border-radius: 9px; background: #1b1f2a; color: #eef0f7; font: inherit; }}
+.library-tools button {{ padding: 10px 13px; border: 1px solid #6678aa; border-radius: 9px; background: #303b5d; color: #fff; cursor: pointer; }}
+.library-tools .count {{ color: #929bb0; font-size: 12px; }}
 .bookmark-controls a {{ color: #aebcff; font-size: 12px; }}
 .edit-form {{ margin: 4px 0 0; padding: 10px; }}
 a {{ color: inherit; text-decoration: none; }
@@ -604,6 +695,26 @@ mod tests {
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
 
     #[test]
+    fn bookmarks_page_has_live_search_and_safe_json_export() {
+        let bookmarks = vec![Bookmark {
+            id: "bookmark_one".into(),
+            title: "Example".into(),
+            url: "https://example.com/".into(),
+            folder: Some("Work".into()),
+        }];
+        let regular = bookmarks_page_html(&bookmarks, true);
+        assert!(regular.contains("bookmark-filter"));
+        assert!(regular.contains("export-bookmarks"));
+        assert!(regular.contains("session-browser-bookmarks.json"));
+        assert!(regular.contains("Work"));
+
+        let private = bookmarks_page_html(&bookmarks, false);
+        assert!(!private.contains("bookmark-filter"));
+        assert!(!private.contains("export-bookmarks"));
+        assert!(!private.contains("bookmarks/add"));
+    }
+
+    #[test]
     fn account_manager_renders_identity_metadata_without_password_material() {
         let mut accounts = AccountStore::default();
         let mut account = Account::new("account_personal", "Personal", "user@example.test");
@@ -790,6 +901,25 @@ mod tests {
         }];
         assert!(bookmarks_page_html(&bookmarks, true).contains("bookmarks/remove/bookmark_one"));
         assert!(!bookmarks_page_html(&bookmarks, false).contains("bookmarks/remove/"));
+    }
+
+    #[test]
+    fn history_page_has_live_search_and_json_export_only_for_regular_mode() {
+        let history = vec![HistoryEntry {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            visited_at: 123,
+        }];
+        let regular = history_page_html(&history, true);
+        assert!(regular.contains("id=\\"history-filter\\""));
+        assert!(regular.contains("export-history"));
+        assert!(regular.contains("session-browser-history.json"));
+        assert!(regular.contains("createObjectURL"));
+
+        let private = history_page_html(&history, false);
+        assert!(!private.contains("history-filter"));
+        assert!(!private.contains("export-history"));
+        assert!(!private.contains("example.com"));
     }
 
     #[test]
