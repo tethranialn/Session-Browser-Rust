@@ -1693,8 +1693,8 @@ fn parse_password_autofill_action(url: &str) -> Option<String> {
 }
 
 fn fill_saved_login_in_frame(frame: &mut Frame, username: &str, password: &str) {
-    let username = serde_json::to_string(username).unwrap_or_else(|_| r#""""#.to_owned());
-    let password = serde_json::to_string(password).unwrap_or_else(|_| r#""""#.to_owned());
+    let mut username = serde_json::to_string(username).unwrap_or_else(|_| r#""""#.to_owned());
+    let mut password = serde_json::to_string(password).unwrap_or_else(|_| r#""""#.to_owned());
     let mut script = zeroize::Zeroizing::new(format!(r#"
 (() => {{
   const host = document.getElementById("__session_browser_autofill_host");
@@ -1730,6 +1730,8 @@ fn fill_saved_login_in_frame(frame: &mut Frame, username: &str, password: &str) 
   setTimeout(() => notice.remove(), 4500);
 }})();
 "#));
+    username.zeroize();
+    password.zeroize();
     let script_cef = CefString::from(script.as_str());
     let source = CefString::from("https://session-browser.invalid/password-autofill");
     frame.execute_java_script(Some(&script_cef), Some(&source), 0);
