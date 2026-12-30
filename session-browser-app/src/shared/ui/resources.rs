@@ -1296,7 +1296,7 @@ mod tests {
             .record("https://recent.example/", "Recent page", 10)
             .unwrap();
 
-        let html = start_page_html(&library, true);
+        let html = start_page_html(&library, true, SearchProvider::Google);
         assert!(html.contains("href=\"https://example.com/?a=1&amp;b=2\""));
         assert!(html.contains("&lt;b&gt;Saved &amp; useful&lt;/b&gt;"));
         assert!(html.contains("Recent page"));
@@ -1320,7 +1320,7 @@ mod tests {
             .record("https://private.example/", "Regular history", 10)
             .unwrap();
 
-        let html = start_page_html(&library, false);
+        let html = start_page_html(&library, false, SearchProvider::Google);
         assert!(html.contains("Saved"));
         assert!(html.contains("История скрыта в анонимной вкладке."));
         assert!(!html.contains("Regular history"));
@@ -1577,7 +1577,7 @@ mod tests {
 
     #[test]
     fn empty_library_has_helpful_placeholders() {
-        let html = start_page_html(&BrowserLibrary::default(), true);
+        let html = start_page_html(&BrowserLibrary::default(), true, SearchProvider::Google);
         assert!(html.contains("Здесь появятся сохранённые страницы."));
         assert!(html.contains("Недавно открытых страниц пока нет."));
     }

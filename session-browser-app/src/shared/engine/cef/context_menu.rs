@@ -7,7 +7,7 @@ use crate::shared::{
     },
     engine::cef::SessionHandler,
     sessions::SessionContext,
-    ui::{resources, toolbar::search_url_with_provider},
+    ui::{resources, toolbar::{search_url, search_url_with_provider}},
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
 use session_browser_core::{permissions::canonical_origin, core::settings::SearchProvider};

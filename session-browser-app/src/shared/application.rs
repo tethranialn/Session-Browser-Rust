@@ -332,7 +332,7 @@ impl WindowTabState {
         };
         self.active_tab_id = self.tabs[index].tab_id.clone();
         for tab in &self.tabs {
-            let mut view = View::from(&tab.browser_view);
+            let view = View::from(&tab.browser_view);
             view.set_visible(if tab.tab_id == self.active_tab_id { 1 } else { 0 });
         }
         let branded = branding::window_title(&self.tabs[index].title);
