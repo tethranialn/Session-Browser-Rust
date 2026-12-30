@@ -606,7 +606,7 @@ pub(super) fn open_tab_in_window(
         }
         let policy = match context.navigation_policy(&tab_id) {
             Ok(policy) => policy,
-            Err(error) => {
+            Err(_error) => {
                 let _ = context.close_tab(&tab_id);
                 return false;
             }

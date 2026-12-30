@@ -108,10 +108,7 @@ fn password_vault_page_html(
                 entries.iter().map(|entry| {
                     let id = escape_html(&entry.id);
                     format!(
-                        r#"<article class="entry" data-search="{} {} {}"><div><strong>{}</strong><small>{}</small><span>{}</span></div><div class="entry-actions"><form method="post" action="https://session-browser.invalid/vault/copy"><input type="hidden" name="id" value="{}"><button type="submit">Скопировать пароль</button></form><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></div></article>"#,
-                        escape_html(&entry.title),
-                        escape_html(&entry.origin),
-                        escape_html(&entry.username),
+                        r#"<article class="entry" data-search="{}"><div><strong>{}</strong><small>{}</small><span>{}</span></div><div class="entry-actions"><form method="post" action="https://session-browser.invalid/vault/copy"><input type="hidden" name="id" value="{}"><button type="submit">Скопировать пароль</button></form><form method="post" action="https://session-browser.invalid/vault/delete"><input type="hidden" name="id" value="{}"><button class="danger" type="submit">Удалить</button></form></div></article>"#,
                         escape_html(&format!("{} {} {}", entry.title, entry.origin, entry.username)),
                         escape_html(&entry.title),
                         escape_html(&entry.origin),
