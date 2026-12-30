@@ -598,6 +598,11 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     })
     .collect::<String>();
 
+    #[cfg(target_os = "windows")]
+    let update_check_button = r#"<div class="setting"><span class="label">Обновления</span><div class="options"><a class="option" href="https://session-browser.invalid/settings/check-updates">Проверить сейчас</a></div></div>"#;
+    #[cfg(not(target_os = "windows"))]
+    let update_check_button = "";
+
     let permission_defaults = crate::shared::sessions::context::SITE_PERMISSION_NAMES
         .iter()
         .map(|permission| {
@@ -689,6 +694,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 </section>
 <section><h2>Производительность и запуск</h2>
 <div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
+{update_check_button}
 <p class="note">Поисковая система применяется к поиску выделенного текста из контекстного меню. Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок и применение внешнего оформления будут подключены отдельным этапом. Анонимные профили всегда остаются непостоянными.</p>
 </section>
 </body>

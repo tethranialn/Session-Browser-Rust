@@ -1061,6 +1061,11 @@ mod download_action_tests {
 
     #[test]
     fn settings_routes_accept_only_known_fields_and_safe_values() {
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/check-updates"),
+            Some(SettingsAction::CheckUpdatesNow)
+        );
         assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/theme/light"),
             Some(SettingsAction::Theme(Theme::Light))
@@ -1537,9 +1542,15 @@ enum SettingsAction {
     SplitRatio(f32),
     Zoom(f32),
     PermissionDefault(PermissionName, PermissionDefault),
+    #[cfg(target_os = "windows")]
+    CheckUpdatesNow,
 }
 
 fn parse_settings_action(url: &str) -> Option<SettingsAction> {
+    #[cfg(target_os = "windows")]
+    if url == "https://session-browser.invalid/settings/check-updates" {
+        return Some(SettingsAction::CheckUpdatesNow);
+    }
     let path = url.strip_prefix("https://session-browser.invalid/settings/")?;
     let mut parts = path.split('/');
     if parts.next()? != "set" {
@@ -1653,6 +1664,8 @@ fn apply_settings_action(
     }
 
     let zoom_changed = matches!(&action, SettingsAction::Zoom(_));
+    #[cfg(target_os = "windows")]
+    let check_updates_now = matches!(&action, SettingsAction::CheckUpdatesNow);
     let settings = context.settings_mut();
     match action {
         SettingsAction::Theme(theme) => settings.theme = theme,
@@ -1679,6 +1692,8 @@ fn apply_settings_action(
         SettingsAction::PermissionDefault(permission, value) => {
             settings.set_permission_default(permission, value);
         }
+        #[cfg(target_os = "windows")]
+        SettingsAction::CheckUpdatesNow => {}
     }
     let zoom = context.settings().zoom;
     context.save()?;
@@ -1689,6 +1704,15 @@ fn apply_settings_action(
         if let Ok(mut inner) = inner.lock() {
             inner.set_global_zoom_ratio(zoom);
         }
+    }
+    #[cfg(target_os = "windows")]
+    if check_updates_now {
+        std::thread::Builder::new()
+            .name("session-browser-manual-update-check".to_owned())
+            .spawn(crate::shared::features::updates::check_for_updates)
+            .map_err(|error| {
+                std::io::Error::other(format!("could not start update check: {error}"))
+            })?;
     }
     Ok(page_url)
 }
