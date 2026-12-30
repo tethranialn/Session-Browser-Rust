@@ -42,6 +42,7 @@ enum BrowserShortcut {
     ShowSettings,
     ShowAccounts,
     FindInPage,
+    ShowSitePermissions,
     OpenDownloadsDirectory,
     ToggleFullscreen,
     OpenDeveloperTools,
@@ -95,6 +96,7 @@ fn classify_shortcut(event: &KeyboardInputEvent) -> Option<BrowserShortcut> {
         84 if primary => Some(BrowserShortcut::NewTab), // Ctrl+T
         78 if primary => Some(BrowserShortcut::NewWindow), // Ctrl+N
         70 if primary => Some(BrowserShortcut::FindInPage), // F
+        80 if primary && shift => Some(BrowserShortcut::ShowSitePermissions), // Ctrl+Shift+P
         80 if primary => Some(BrowserShortcut::Print), // P
         73 if primary && shift => Some(BrowserShortcut::OpenDeveloperTools), // Ctrl+Shift+I
         85 if primary => Some(BrowserShortcut::ViewSource), // Ctrl+U
@@ -505,6 +507,38 @@ wrap_input_handler! {
                     };
                     load_internal_page(browser, &self.internal_pages, bookmarks_url);
                 }
+                BrowserShortcut::ShowSitePermissions => {
+                    let Some(frame) = browser.main_frame() else {
+                        return 1;
+                    };
+                    let page_url = CefString::from(&frame.url()).to_string();
+                    let Ok(parsed) = url::Url::parse(&page_url) else {
+                        return 1;
+                    };
+                    if !matches!(parsed.scheme(), "http" | "https") {
+                        return 1;
+                    }
+                    let Some(origin) = session_browser_core::permissions::canonical_origin(
+                        &parsed.origin().ascii_serialization(),
+                    ) else {
+                        return 1;
+                    };
+                    let site_permissions_url = {
+                        let Ok(session_context) = self.session_context.lock() else {
+                            return 1;
+                        };
+                        let Some(session_context) = session_context.as_ref() else {
+                            return 1;
+                        };
+                        let permissions = session_context.site_permissions(&self.tab_id, &origin);
+                        resources::site_permissions_page_url(
+                            &origin,
+                            &permissions,
+                            !session_context.is_anonymous_tab(&self.tab_id),
+                        )
+                    };
+                    load_internal_page(browser, &self.internal_pages, site_permissions_url);
+                }
                 BrowserShortcut::ShowSettings => {
                     let settings_url = {
                         let Ok(session_context) = self.session_context.lock() else {
@@ -628,6 +662,10 @@ mod tests {
         assert_eq!(
             classify_shortcut(&key_event(70, MODIFIER_PRIMARY)),
             Some(BrowserShortcut::FindInPage)
+        );
+        assert_eq!(
+            classify_shortcut(&key_event(80, MODIFIER_PRIMARY | MODIFIER_SHIFT)),
+            Some(BrowserShortcut::ShowSitePermissions)
         );
         assert_eq!(
             classify_shortcut(&key_event(80, MODIFIER_PRIMARY)),

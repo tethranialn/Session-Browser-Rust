@@ -40,7 +40,7 @@ pub struct SessionContext {
 }
 
 
-const SITE_PERMISSION_NAMES: &[PermissionName] = &[
+pub const SITE_PERMISSION_NAMES: &[PermissionName] = &[
     PermissionName::MediaAudio,
     PermissionName::MediaVideo,
     PermissionName::Geolocation,

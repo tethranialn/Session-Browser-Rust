@@ -10,6 +10,7 @@ use session_browser_core::{
     core::settings::Theme,
     data::{downloads::sanitize_download_file_name, DownloadStatus},
     navigation::{GroupNavigationPolicy, ParsedNavigationTarget, validate_navigation},
+    permissions::{PermissionDecision, PermissionName, canonical_origin},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -183,6 +184,45 @@ wrap_request_handler! {
                     }
                 }
                 // Never let the browser navigate to this browser-internal command host.
+                return 1;
+            }
+
+            if let Some(action) = parse_site_permission_action(&url) {
+                let source_is_registered = frame.as_ref().is_some_and(|frame| {
+                    let source_url = CefString::from(&frame.url()).to_string();
+                    self.internal_pages.lock().is_ok_and(|pages| {
+                        is_authorized_action_source(
+                            &source_url,
+                            frame.is_main() != 0,
+                            user_gesture != 0,
+                            &pages,
+                        )
+                    })
+                });
+                if source_is_registered {
+                    match apply_site_permission_action(
+                        &self.session_context,
+                        &self.tab_id,
+                        action,
+                    ) {
+                        Ok(page_url) => {
+                            if let Ok(mut pages) = self.internal_pages.lock() {
+                                if pages.len() >= 8 && !pages.contains(&page_url) {
+                                    pages.clear();
+                                }
+                                pages.insert(page_url.clone());
+                            }
+                            if let Some(frame) = frame {
+                                let page_url = CefString::from(page_url.as_str());
+                                frame.load_url(Some(&page_url));
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("Could not update site permissions: {error}");
+                        }
+                    }
+                }
+                // One-shot command route; never allow it to load as a normal page.
                 return 1;
             }
 
@@ -850,6 +890,40 @@ mod download_action_tests {
     }
 
     #[test]
+    fn site_permission_action_routes_are_canonical_and_allowlisted() {
+        let origin = "https://example.com";
+        let encoded = origin.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        assert_eq!(
+            parse_site_permission_action(&format!(
+                "https://session-browser.invalid/permissions/set/notifications/allow/{encoded}"
+            )),
+            Some(SitePermissionAction::Set {
+                permission: PermissionName::Notifications,
+                decision: PermissionDecision::Allow,
+                origin: origin.to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_site_permission_action(&format!(
+                "https://session-browser.invalid/permissions/reset/media-audio/{encoded}"
+            )),
+            Some(SitePermissionAction::Reset {
+                permission: PermissionName::MediaAudio,
+                origin: origin.to_owned(),
+            })
+        );
+        for invalid in [
+            format!("https://session-browser.invalid/permissions/set/notifications/maybe/{encoded}"),
+            format!("https://session-browser.invalid/permissions/set/display-capture/allow/{encoded}"),
+            format!("https://session-browser.invalid/permissions/reset/notifications/{encoded}/extra"),
+            format!("https://session-browser.invalid/permissions/set/notifications/allow/{encoded}?q=1"),
+            "https://session-browser.invalid/permissions/set/notifications/allow/2e2e".to_owned(),
+        ] {
+            assert_eq!(parse_site_permission_action(&invalid), None);
+        }
+    }
+
+    #[test]
     fn download_action_routes_require_a_valid_kind_and_record_id() {
         assert_eq!(
             parse_download_action("https://session-browser.invalid/downloads/open/download_123"),
@@ -871,6 +945,94 @@ mod download_action_tests {
     }
 }
 
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SitePermissionAction {
+    Set {
+        permission: PermissionName,
+        decision: PermissionDecision,
+        origin: String,
+    },
+    Reset {
+        permission: PermissionName,
+        origin: String,
+    },
+}
+
+fn parse_site_permission_action(url: &str) -> Option<SitePermissionAction> {
+    let path = url.strip_prefix("https://session-browser.invalid/permissions/")?;
+    let mut parts = path.split('/');
+    let action = parts.next()?;
+    let permission = PermissionName::from_slug(parts.next()?)?;
+    if !crate::shared::sessions::context::SITE_PERMISSION_NAMES.contains(&permission) {
+        return None;
+    }
+    let origin_hex = match action {
+        "set" => {
+            let decision = match parts.next()? {
+                "allow" => PermissionDecision::Allow,
+                "deny" => PermissionDecision::Deny,
+                _ => return None,
+            };
+            let encoded = parts.next()?;
+            if parts.next().is_some() || encoded.contains(['?', '#']) {
+                return None;
+            }
+            let origin = decode_hex(encoded)?;
+            if canonical_origin(&origin).as_deref() != Some(origin.as_str()) {
+                return None;
+            }
+            return Some(SitePermissionAction::Set {
+                permission,
+                decision,
+                origin,
+            });
+        }
+        "reset" => {
+            let encoded = parts.next()?;
+            if parts.next().is_some() || encoded.contains(['?', '#']) {
+                return None;
+            }
+            encoded
+        }
+        _ => return None,
+    };
+    let origin = decode_hex(origin_hex)?;
+    if canonical_origin(&origin).as_deref() != Some(origin.as_str()) {
+        return None;
+    }
+    Some(SitePermissionAction::Reset { permission, origin })
+}
+
+fn apply_site_permission_action(
+    session_context: &Arc<Mutex<Option<SessionContext>>>,
+    tab_id: &str,
+    action: SitePermissionAction,
+) -> Result<String, Box<dyn Error>> {
+    let mut guard = session_context
+        .lock()
+        .map_err(|_| std::io::Error::other("browser session is unavailable"))?;
+    let context = guard
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("browser session is unavailable"))?;
+
+    let origin = match action {
+        SitePermissionAction::Set { permission, decision, origin } => {
+            context.set_site_permission(tab_id, &origin, permission, decision)?;
+            origin
+        }
+        SitePermissionAction::Reset { permission, origin } => {
+            context.clear_site_permission(tab_id, &origin, permission)?;
+            origin
+        }
+    };
+    let permissions = context.site_permissions(tab_id, &origin);
+    Ok(resources::site_permissions_page_url(
+        &origin,
+        &permissions,
+        !context.is_anonymous_tab(tab_id),
+    ))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SettingsBoolean {

@@ -4,6 +4,7 @@ use session_browser_core::{
     core::settings::{BrowserSettings, Theme},
     data::{Account, Bookmark, DownloadRecord, DownloadStatus, HistoryEntry},
     library::BrowserLibrary,
+    permissions::{PermissionDecision, PermissionName},
 };
 
 const MAX_START_PAGE_BOOKMARKS: usize = 12;
@@ -50,6 +51,74 @@ pub fn settings_page_url(settings: &BrowserSettings) -> String {
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
+}
+
+/// Build the site permission manager for one canonical HTTP(S) origin.
+pub fn site_permissions_page_url(
+    origin: &str,
+    permissions: &[(PermissionName, Option<PermissionDecision>)],
+    can_edit: bool,
+) -> String {
+    let html = site_permissions_page_html(origin, permissions, can_edit);
+    let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
+    let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
+    format!("data:text/html;base64,{encoded}")
+}
+
+fn site_permissions_page_html(
+    origin: &str,
+    permissions: &[(PermissionName, Option<PermissionDecision>)],
+    can_edit: bool,
+) -> String {
+    let origin_hex = origin
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let rows = crate::shared::sessions::context::SITE_PERMISSION_NAMES
+        .iter()
+        .map(|permission| {
+            let decision = permissions
+                .iter()
+                .find(|(name, _)| name == permission)
+                .and_then(|(_, decision)| *decision);
+            let status = match decision {
+                Some(PermissionDecision::Allow) => "Разрешено",
+                Some(PermissionDecision::Deny) => "Запрещено",
+                None => "По умолчанию запрещено",
+            };
+            let actions = if can_edit {
+                format!(
+                    r#"<nav class="actions">
+<a href="https://session-browser.invalid/permissions/set/{}/allow/{origin_hex}">Разрешить</a>
+<a href="https://session-browser.invalid/permissions/set/{}/deny/{origin_hex}">Запретить</a>
+<a href="https://session-browser.invalid/permissions/reset/{}/{origin_hex}">Сбросить</a>
+</nav>"#,
+                    permission.slug(),
+                    permission.slug(),
+                    permission.slug(),
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                r#"<article class="row"><strong>{}</strong><small>{status}</small>{actions}</article>"#,
+                escape_html(permission.label()),
+            )
+        })
+        .collect::<String>();
+    let note = if can_edit {
+        "Решения применяются к профилю или группе вкладки и сохраняются между запусками."
+    } else {
+        "В анонимной вкладке правила обычного профиля не показываются и не изменяются; запросы разрешений запрещены."
+    };
+    library_page_html(
+        "Разрешения сайта",
+        &format!(
+            r#"<p class="subtitle">Сайт: <strong>{}</strong></p><p class="note">{note}</p>{rows}"#,
+            escape_html(origin),
+        ),
+    )
 }
 
 /// Build the browser identity manager without exposing saved password material.
@@ -702,6 +771,26 @@ fn escape_html(value: &str) -> String {
 mod tests {
     use super::*;
     use session_browser_core::data::{Bookmark, DownloadRecord, DownloadStatus};
+
+    #[test]
+    fn site_permission_page_shows_scoped_decisions_and_hides_mutations_in_private_tabs() {
+        let permissions = vec![
+            (PermissionName::MediaAudio, Some(PermissionDecision::Allow)),
+            (PermissionName::Notifications, Some(PermissionDecision::Deny)),
+        ];
+        let regular = site_permissions_page_html("https://example.com", &permissions, true);
+        assert!(regular.contains("Микрофон"));
+        assert!(regular.contains("Разрешено"));
+        assert!(regular.contains("Уведомления"));
+        assert!(regular.contains("Запрещено"));
+        assert!(regular.contains("/permissions/set/media-audio/allow/"));
+        assert!(regular.contains("/permissions/reset/notifications/"));
+
+        let private = site_permissions_page_html("https://example.com", &permissions, false);
+        assert!(private.contains("Анонимной вкладке"));
+        assert!(!private.contains("/permissions/set/"));
+        assert!(!private.contains("/permissions/reset/"));
+    }
 
     #[test]
     fn bookmarks_page_has_live_search_and_safe_json_export() {

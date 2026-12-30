@@ -40,6 +40,84 @@ pub enum PermissionName {
     LoopbackNetwork,
 }
 
+impl PermissionName {
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::MediaAudio => "media-audio",
+            Self::MediaVideo => "media-video",
+            Self::DisplayCapture => "display-capture",
+            Self::Geolocation => "geolocation",
+            Self::GeolocationApproximate => "geolocation-approximate",
+            Self::Notifications => "notifications",
+            Self::ClipboardRead => "clipboard-read",
+            Self::ClipboardSanitizedWrite => "clipboard-sanitized-write",
+            Self::Midi => "midi",
+            Self::MidiSysex => "midi-sysex",
+            Self::PointerLock => "pointer-lock",
+            Self::Fullscreen => "fullscreen",
+            Self::OpenExternal => "open-external",
+            Self::Serial => "serial",
+            Self::Usb => "usb",
+            Self::Hid => "hid",
+            Self::LocalFonts => "local-fonts",
+            Self::IdleDetection => "idle-detection",
+            Self::LocalNetwork => "local-network",
+            Self::LoopbackNetwork => "loopback-network",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MediaAudio => "Микрофон",
+            Self::MediaVideo => "Камера",
+            Self::DisplayCapture => "Захват экрана",
+            Self::Geolocation => "Местоположение",
+            Self::GeolocationApproximate => "Приблизительное местоположение",
+            Self::Notifications => "Уведомления",
+            Self::ClipboardRead => "Чтение буфера обмена",
+            Self::ClipboardSanitizedWrite => "Запись в буфер обмена",
+            Self::Midi => "MIDI-устройства",
+            Self::MidiSysex => "MIDI System Exclusive",
+            Self::PointerLock => "Блокировка указателя",
+            Self::Fullscreen => "Полноэкранный режим",
+            Self::OpenExternal => "Открытие внешних приложений",
+            Self::Serial => "Последовательные устройства",
+            Self::Usb => "USB-устройства",
+            Self::Hid => "Устройства HID",
+            Self::LocalFonts => "Локальные шрифты",
+            Self::IdleDetection => "Определение активности",
+            Self::LocalNetwork => "Локальная сеть",
+            Self::LoopbackNetwork => "Доступ к loopback-сети",
+        }
+    }
+
+    pub fn from_slug(value: &str) -> Option<Self> {
+        Some(match value {
+            "media-audio" => Self::MediaAudio,
+            "media-video" => Self::MediaVideo,
+            "display-capture" => Self::DisplayCapture,
+            "geolocation" => Self::Geolocation,
+            "geolocation-approximate" => Self::GeolocationApproximate,
+            "notifications" => Self::Notifications,
+            "clipboard-read" => Self::ClipboardRead,
+            "clipboard-sanitized-write" => Self::ClipboardSanitizedWrite,
+            "midi" => Self::Midi,
+            "midi-sysex" => Self::MidiSysex,
+            "pointer-lock" => Self::PointerLock,
+            "fullscreen" => Self::Fullscreen,
+            "open-external" => Self::OpenExternal,
+            "serial" => Self::Serial,
+            "usb" => Self::Usb,
+            "hid" => Self::Hid,
+            "local-fonts" => Self::LocalFonts,
+            "idle-detection" => Self::IdleDetection,
+            "local-network" => Self::LocalNetwork,
+            "loopback-network" => Self::LoopbackNetwork,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionDecision {
@@ -194,6 +272,31 @@ fn valid_session_key(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_names_have_stable_route_slugs() {
+        for permission in [
+            PermissionName::MediaAudio,
+            PermissionName::MediaVideo,
+            PermissionName::Geolocation,
+            PermissionName::Notifications,
+            PermissionName::ClipboardRead,
+            PermissionName::ClipboardSanitizedWrite,
+            PermissionName::Midi,
+            PermissionName::MidiSysex,
+            PermissionName::PointerLock,
+            PermissionName::Serial,
+            PermissionName::Usb,
+            PermissionName::Hid,
+            PermissionName::LocalFonts,
+            PermissionName::IdleDetection,
+            PermissionName::LocalNetwork,
+            PermissionName::LoopbackNetwork,
+        ] {
+            assert_eq!(PermissionName::from_slug(permission.slug()), Some(permission));
+        }
+        assert_eq!(PermissionName::from_slug("../notifications"), None);
+    }
 
     #[test]
     fn permissions_are_default_deny_and_scoped_to_each_session() {
