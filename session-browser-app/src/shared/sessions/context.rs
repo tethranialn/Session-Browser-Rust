@@ -8,7 +8,7 @@ use session_browser_core::{
     core::{settings::BrowserSettings, state::{APPLICATION_STATE_VERSION, PersistedApplicationState}},
     library::BrowserLibrary,
     navigation::GroupNavigationPolicy,
-    permissions::PermissionStore,
+    permissions::{PermissionDecision, PermissionName, PermissionStore, canonical_origin},
     workspace::{BrowserWorkspace, WorkspaceError},
 };
 use std::{
@@ -37,6 +37,51 @@ pub struct SessionContext {
     contexts: HashMap<String, RequestContext>,
     state_store: ApplicationStateStore,
     persisted_state: PersistedApplicationState,
+}
+
+
+const SITE_PERMISSION_NAMES: &[PermissionName] = &[
+    PermissionName::MediaAudio,
+    PermissionName::MediaVideo,
+    PermissionName::Geolocation,
+    PermissionName::Notifications,
+    PermissionName::ClipboardRead,
+    PermissionName::ClipboardSanitizedWrite,
+    PermissionName::Midi,
+    PermissionName::MidiSysex,
+    PermissionName::PointerLock,
+    PermissionName::Serial,
+    PermissionName::Usb,
+    PermissionName::Hid,
+    PermissionName::LocalFonts,
+    PermissionName::IdleDetection,
+    PermissionName::LocalNetwork,
+    PermissionName::LoopbackNetwork,
+];
+
+fn cef_content_setting_type(permission: PermissionName) -> Option<ContentSettingTypes> {
+    Some(match permission {
+        PermissionName::MediaAudio => ContentSettingTypes::MEDIASTREAM_MIC,
+        PermissionName::MediaVideo => ContentSettingTypes::MEDIASTREAM_CAMERA,
+        PermissionName::Geolocation => ContentSettingTypes::GEOLOCATION,
+        PermissionName::Notifications => ContentSettingTypes::NOTIFICATIONS,
+        PermissionName::ClipboardRead => ContentSettingTypes::CLIPBOARD_READ_WRITE,
+        PermissionName::ClipboardSanitizedWrite => ContentSettingTypes::CLIPBOARD_SANITIZED_WRITE,
+        PermissionName::Midi => ContentSettingTypes::MIDI,
+        PermissionName::MidiSysex => ContentSettingTypes::MIDI_SYSEX,
+        PermissionName::PointerLock => ContentSettingTypes::POINTER_LOCK,
+        PermissionName::Serial => ContentSettingTypes::SERIAL_GUARD,
+        PermissionName::Usb => ContentSettingTypes::USB_GUARD,
+        PermissionName::Hid => ContentSettingTypes::HID_GUARD,
+        PermissionName::LocalFonts => ContentSettingTypes::LOCAL_FONTS,
+        PermissionName::IdleDetection => ContentSettingTypes::IDLE_DETECTION,
+        PermissionName::LocalNetwork => ContentSettingTypes::LOCAL_NETWORK,
+        PermissionName::LoopbackNetwork => ContentSettingTypes::LOOPBACK_NETWORK,
+        PermissionName::DisplayCapture
+        | PermissionName::GeolocationApproximate
+        | PermissionName::Fullscreen
+        | PermissionName::OpenExternal => return None,
+    })
 }
 
 fn library_error(error: LibraryError) -> io::Error {
@@ -602,11 +647,125 @@ impl SessionContext {
             session_browser_core::GroupKind::NormalBrowser => format!("psb_{}", group.id),
             session_browser_core::GroupKind::Isolated => format!("psb_{tab_id}"),
         };
+        // Clear Chromium's cached content settings as well as our workspace rules;
+        // otherwise an old grant could survive after the browser-level reset.
+        for permission in SITE_PERMISSION_NAMES {
+            self.set_cef_site_permission(tab_id, origin, *permission, None)?;
+        }
         let removed = self.persisted_state.permissions.remove_origin(&session_key, origin);
         if removed > 0 {
             self.save()?;
         }
         Ok(removed)
+    }
+
+    fn permission_session_key(&self, tab_id: &str) -> Result<String, Box<dyn Error>> {
+        if self.is_anonymous_tab(tab_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "anonymous tabs cannot read or change persistent site permissions",
+            ).into());
+        }
+        let group = self
+            .workspace
+            .groups()
+            .iter()
+            .find(|group| group.tabs.iter().any(|tab| tab.identity.id == tab_id))
+            .ok_or(WorkspaceError::TabNotFound)?;
+        // Normal tabs share the group's request context; isolated tabs own one.
+        Ok(match group.kind {
+            GroupKind::NormalBrowser => format!("psb_{}", group.id),
+            GroupKind::Isolated => format!("psb_{tab_id}"),
+        })
+    }
+
+    /// Read one explicit permission decision. Missing decisions are denied by CEF.
+    pub fn site_permission(
+        &self,
+        tab_id: &str,
+        origin: &str,
+        permission: PermissionName,
+    ) -> Option<PermissionDecision> {
+        let session_key = self.permission_session_key(tab_id).ok()?;
+        self.persisted_state.permissions.get(&session_key, origin, permission)
+    }
+
+    /// Read every permission displayed in the per-site permission manager.
+    pub fn site_permissions(
+        &self,
+        tab_id: &str,
+        origin: &str,
+    ) -> Vec<(PermissionName, Option<PermissionDecision>)> {
+        SITE_PERMISSION_NAMES
+            .iter()
+            .copied()
+            .map(|permission| (permission, self.site_permission(tab_id, origin, permission)))
+            .collect()
+    }
+
+    /// Save a site permission and mirror it to Chromium's profile content settings.
+    /// This method is called from CEF's UI thread so the request-context API is safe.
+    pub fn set_site_permission(
+        &mut self,
+        tab_id: &str,
+        origin: &str,
+        permission: PermissionName,
+        decision: PermissionDecision,
+    ) -> Result<(), Box<dyn Error>> {
+        if canonical_origin(origin).as_deref() != Some(origin) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "site origin is not canonical").into());
+        }
+        self.set_cef_site_permission(tab_id, origin, permission, Some(decision))?;
+        let session_key = self.permission_session_key(tab_id)?;
+        if !self.persisted_state.permissions.set(&session_key, origin, permission, decision) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "site permission rule was rejected").into());
+        }
+        self.save()
+    }
+
+    /// Remove one site permission rule and restore Chromium's default for it.
+    pub fn clear_site_permission(
+        &mut self,
+        tab_id: &str,
+        origin: &str,
+        permission: PermissionName,
+    ) -> Result<bool, Box<dyn Error>> {
+        if canonical_origin(origin).as_deref() != Some(origin) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "site origin is not canonical").into());
+        }
+        self.set_cef_site_permission(tab_id, origin, permission, None)?;
+        let session_key = self.permission_session_key(tab_id)?;
+        let removed = self.persisted_state.permissions.remove(&session_key, origin, permission);
+        if removed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    fn set_cef_site_permission(
+        &mut self,
+        tab_id: &str,
+        origin: &str,
+        permission: PermissionName,
+        decision: Option<PermissionDecision>,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(content_type) = cef_content_setting_type(permission) else {
+            return Ok(());
+        };
+        let origin = CefString::from(origin);
+        let value = match decision {
+            Some(PermissionDecision::Allow) => ContentSettingValues::ALLOW,
+            Some(PermissionDecision::Deny) => ContentSettingValues::BLOCK,
+            None => ContentSettingValues::DEFAULT,
+        };
+        let request_context = self.context_for_tab(tab_id)?;
+        request_context.set_content_setting(
+            Some(&origin),
+            Some(&origin),
+            content_type,
+            value,
+        );
+        Ok(())
     }
 
     pub fn permissions(&self) -> &PermissionStore {

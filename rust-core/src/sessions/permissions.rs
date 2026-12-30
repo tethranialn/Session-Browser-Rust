@@ -110,6 +110,37 @@ impl PermissionStore {
         removed
     }
 
+    /// Remove one saved decision and prune empty origin/session maps.
+    pub fn remove(
+        &mut self,
+        session_key: &str,
+        origin: &str,
+        permission: PermissionName,
+    ) -> bool {
+        let Some(origin) = canonical_origin(origin) else {
+            return false;
+        };
+
+        let (removed, session_is_empty) = {
+            let Some(sessions) = self.0.get_mut(session_key) else {
+                return false;
+            };
+            let Some(rules) = sessions.get_mut(&origin) else {
+                return false;
+            };
+            let removed = rules.remove(&permission).is_some();
+            if rules.is_empty() {
+                sessions.remove(&origin);
+            }
+            (removed, sessions.is_empty())
+        };
+
+        if session_is_empty {
+            self.0.remove(session_key);
+        }
+        removed
+    }
+
     pub fn retain_valid_sessions(&mut self, valid: &BTreeSet<String>) {
         self.0.retain(|key, _| valid.contains(key));
     }
@@ -188,6 +219,57 @@ mod tests {
             "https://example.com",
             PermissionName::Notifications
         ));
+    }
+
+    #[test]
+    fn remove_deletes_only_one_permission_and_prunes_empty_maps() {
+        let mut permissions = PermissionStore::default();
+        permissions.set(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications,
+            PermissionDecision::Allow,
+        );
+        permissions.set(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Geolocation,
+            PermissionDecision::Deny,
+        );
+
+        assert!(permissions.remove(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications,
+        ));
+        assert_eq!(
+            permissions.get(
+                "psb_group_main",
+                "https://example.com",
+                PermissionName::Notifications,
+            ),
+            None
+        );
+        assert_eq!(
+            permissions.get(
+                "psb_group_main",
+                "https://example.com",
+                PermissionName::Geolocation,
+            ),
+            Some(PermissionDecision::Deny)
+        );
+        assert!(!permissions.remove(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Notifications,
+        ));
+        assert!(permissions.remove(
+            "psb_group_main",
+            "https://example.com",
+            PermissionName::Geolocation,
+        ));
+        assert_eq!(permissions.session_count(), 0);
+        assert_eq!(permissions.origin_count(), 0);
     }
 
     #[test]

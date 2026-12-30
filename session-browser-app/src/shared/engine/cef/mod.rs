@@ -8,6 +8,7 @@ mod keyboard;
 mod lifecycle;
 mod load;
 mod navigation;
+mod permission;
 pub mod platform;
 mod tasks;
 

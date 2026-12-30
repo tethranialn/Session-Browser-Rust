@@ -1,7 +1,7 @@
 use super::{
     context_menu::SessionContextMenuHandler, display::SessionDisplayHandler,
     download::SessionDownloadHandler, handler::SessionHandler, keyboard::SessionKeyboardHandler,
-    lifecycle::SessionLifecycleHandler,
+    lifecycle::SessionLifecycleHandler, permission::SessionPermissionHandler,
     load::SessionLoadHandler, navigation::SessionNavigationRequestHandler,
 };
 use cef::*;
@@ -20,6 +20,13 @@ wrap_client! {
     }
 
     impl Client {
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(SessionPermissionHandler::new(
+                self.session_context.clone(),
+                self.tab_id.clone(),
+            ))
+        }
+
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(SessionNavigationRequestHandler::new(
                 self.navigation_policy.clone(),
