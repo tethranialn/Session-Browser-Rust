@@ -16,6 +16,7 @@ enum TabButtonAction {
     NewTab,
     Activate(String),
     TogglePinned(String),
+    Duplicate(String),
     Close(String),
 }
 
@@ -41,6 +42,23 @@ wrap_button_delegate! {
                             }
                         }
                     }
+                }
+                TabButtonAction::Duplicate(tab_id) => {
+                    let duplicate_url = self.tab_state.upgrade().and_then(|cell| {
+                        let slot = cell.lock().ok()?;
+                        let state = slot.as_ref()?;
+                        let raw_url = state
+                            .tabs
+                            .iter()
+                            .find(|tab| tab.tab_id == *tab_id)
+                            .and_then(|tab| tab.browser_view.browser())
+                            .and_then(|browser| browser.main_frame())
+                            .map(|frame| CefString::from(&frame.url()).to_string())?;
+                        session_browser_core::core::security::parse_web_url(&raw_url)
+                            .ok()
+                            .map(|_| raw_url)
+                    });
+                    open_tab_in_window(&self.tab_state, tab_id, duplicate_url);
                 }
                 TabButtonAction::TogglePinned(tab_id) => {
                     if let Some(cell) = self.tab_state.upgrade() {
@@ -77,6 +95,7 @@ struct WindowTabEntry {
     title: String,
     browser_view: BrowserView,
     title_button: LabelButton,
+    duplicate_button: LabelButton,
     pin_button: LabelButton,
     close_button: LabelButton,
     pinned: bool,
@@ -233,6 +252,22 @@ impl WindowTabState {
         };
         button.set_minimum_size(Some(&size));
 
+        let mut duplicate_delegate = SessionTabButtonDelegate::new(
+            self.tab_state.clone(),
+            TabButtonAction::Duplicate(tab_id.clone()),
+        );
+        let duplicate_text = CefString::from("⧉");
+        let Some(duplicate_button) =
+            label_button_create(Some(&mut duplicate_delegate), Some(&duplicate_text))
+        else {
+            return false;
+        };
+        let duplicate_size = Size {
+            width: 26,
+            height: 32,
+        };
+        duplicate_button.set_minimum_size(Some(&duplicate_size));
+
         let mut pin_delegate = SessionTabButtonDelegate::new(
             self.tab_state.clone(),
             TabButtonAction::TogglePinned(tab_id.clone()),
@@ -267,6 +302,9 @@ impl WindowTabState {
         self.strip.add_child_view(Some(&mut button_view));
         self.strip_layout.set_flex_for_view(Some(&mut button_view), 1);
 
+        let mut duplicate_view = View::from(&duplicate_button);
+        self.strip.add_child_view(Some(&mut duplicate_view));
+
         let mut pin_view = View::from(&pin_button);
         self.strip.add_child_view(Some(&mut pin_view));
 
@@ -282,6 +320,7 @@ impl WindowTabState {
             title: title.to_owned(),
             browser_view,
             title_button: button,
+            duplicate_button,
             pin_button,
             close_button,
             pinned,
@@ -302,18 +341,22 @@ impl WindowTabState {
         self.strip.remove_child_view(Some(&mut plus_view));
         for tab in &self.tabs {
             let mut title = View::from(&tab.title_button);
+            let mut duplicate = View::from(&tab.duplicate_button);
             let mut pin = View::from(&tab.pin_button);
             let mut close = View::from(&tab.close_button);
             self.strip.remove_child_view(Some(&mut title));
+            self.strip.remove_child_view(Some(&mut duplicate));
             self.strip.remove_child_view(Some(&mut pin));
             self.strip.remove_child_view(Some(&mut close));
         }
         for tab in &self.tabs {
             let mut title = View::from(&tab.title_button);
+            let mut duplicate = View::from(&tab.duplicate_button);
             let mut pin = View::from(&tab.pin_button);
             let mut close = View::from(&tab.close_button);
             self.strip.add_child_view(Some(&mut title));
             self.strip_layout.set_flex_for_view(Some(&mut title), 1);
+            self.strip.add_child_view(Some(&mut duplicate));
             self.strip.add_child_view(Some(&mut pin));
             self.strip.add_child_view(Some(&mut close));
         }
@@ -497,10 +540,12 @@ impl WindowTabState {
         };
         let removed = self.tabs.remove(index);
         let mut button = View::from(&removed.title_button);
+        let mut duplicate_button = View::from(&removed.duplicate_button);
         let mut pin_button = View::from(&removed.pin_button);
         let mut close_button = View::from(&removed.close_button);
         let mut browser = View::from(&removed.browser_view);
         self.strip.remove_child_view(Some(&mut button));
+        self.strip.remove_child_view(Some(&mut duplicate_button));
         self.strip.remove_child_view(Some(&mut pin_button));
         self.strip.remove_child_view(Some(&mut close_button));
         self.content.remove_child_view(Some(&mut browser));
