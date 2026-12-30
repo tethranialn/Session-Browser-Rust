@@ -20,7 +20,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::shared::storage::{application_data_dir, ApplicationStateStore};
+use crate::shared::storage::{
+    application_data_dir, ApplicationStateStore, PasswordVaultStore,
+};
 
 #[derive(Clone, Debug)]
 struct ClosedTabRecord {
@@ -36,6 +38,7 @@ pub struct SessionContext {
     profiles_root: PathBuf,
     contexts: HashMap<String, RequestContext>,
     state_store: ApplicationStateStore,
+    password_vault: PasswordVaultStore,
     persisted_state: PersistedApplicationState,
 }
 
@@ -164,6 +167,7 @@ impl SessionContext {
             profiles_root,
             contexts: HashMap::new(),
             state_store,
+            password_vault: PasswordVaultStore::new(app_data.join("password-vault.json")),
             persisted_state,
         })
     }
@@ -175,6 +179,12 @@ impl SessionContext {
 
     pub fn workspace(&self) -> &BrowserWorkspace {
         &self.workspace
+    }
+
+    /// Access the encrypted password vault manager. Its unlocked key remains
+    /// process-local and the store automatically locks after inactivity.
+    pub fn password_vault(&self) -> &PasswordVaultStore {
+        &self.password_vault
     }
 
     pub fn create_named_group(
