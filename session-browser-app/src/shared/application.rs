@@ -781,7 +781,7 @@ pub(super) fn open_tab_in_window(
         };
         let request_context = match context.context_for_tab(&tab_id) {
             Ok(value) => value.clone(),
-            Err(error) => {
+            Err(_error) => {
                 let _ = context.close_tab(&tab_id);
                 return false;
             }

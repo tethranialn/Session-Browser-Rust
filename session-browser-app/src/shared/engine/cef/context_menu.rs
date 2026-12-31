@@ -7,7 +7,7 @@ use crate::shared::{
     },
     engine::cef::SessionHandler,
     sessions::SessionContext,
-    ui::{resources, toolbar::{search_url, search_url_with_provider}},
+    ui::{resources, toolbar::search_url_with_provider},
 };
 use session_browser_core::navigation::{validate_navigation, ParsedNavigationTarget};
 use session_browser_core::{permissions::canonical_origin, core::settings::SearchProvider};
@@ -416,10 +416,24 @@ wrap_context_menu_handler! {
                             return 1;
                         };
                         let permissions = context.site_permissions(&self.tab_id, &origin);
+                        let can_edit = !context.is_anonymous_tab(&self.tab_id);
+                        let inherited_defaults = crate::shared::sessions::context::SITE_PERMISSION_NAMES
+                            .iter()
+                            .copied()
+                            .map(|permission| (
+                                permission,
+                                if can_edit {
+                                    context.permission_default(&self.tab_id, permission)
+                                } else {
+                                    session_browser_core::permissions::PermissionDefault::Ask
+                                },
+                            ))
+                            .collect::<Vec<_>>();
                         resources::site_permissions_page_url(
                             &origin,
                             &permissions,
-                            !context.is_anonymous_tab(&self.tab_id),
+                            &inherited_defaults,
+                            can_edit,
                         )
                     };
                     if let Ok(mut pages) = self.internal_pages.lock() {

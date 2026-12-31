@@ -55,7 +55,7 @@ fn maybe_show_password_save_prompt(
     tab_id: &str,
 ) {
     let Some(browser) = browser else { return; };
-    let Some(mut frame) = browser.main_frame() else { return; };
+    let Some(frame) = browser.main_frame() else { return; };
     let page_url = CefString::from(&frame.url()).to_string();
     let Ok(parsed) = Url::parse(&page_url) else { return; };
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {

@@ -698,10 +698,24 @@ wrap_input_handler! {
                             return 1;
                         };
                         let permissions = session_context.site_permissions(&self.tab_id, &origin);
+                        let can_edit = !session_context.is_anonymous_tab(&self.tab_id);
+                        let inherited_defaults = crate::shared::sessions::context::SITE_PERMISSION_NAMES
+                            .iter()
+                            .copied()
+                            .map(|permission| (
+                                permission,
+                                if can_edit {
+                                    session_context.permission_default(&self.tab_id, permission)
+                                } else {
+                                    session_browser_core::permissions::PermissionDefault::Ask
+                                },
+                            ))
+                            .collect::<Vec<_>>();
                         resources::site_permissions_page_url(
                             &origin,
                             &permissions,
-                            !session_context.is_anonymous_tab(&self.tab_id),
+                            &inherited_defaults,
+                            can_edit,
                         )
                     };
                     load_internal_page(browser, &self.internal_pages, site_permissions_url);
