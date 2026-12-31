@@ -662,7 +662,7 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     .map(|(value, label, active)| setting_option("split-ratio", value, label, *active))
     .collect::<String>();
 
-    let weather_city_control = r#"<div class="weather-city-setting">
+    let weather_city_control = r##"<div class="weather-city-setting">
 <label for="weather-city-input">Город для виджета погоды</label>
 <div class="weather-city-controls">
 <input id="weather-city-input" type="text" maxlength="80" autocomplete="off" placeholder="Например, Paris или Москва" value="__WEATHER_CITY__">
@@ -694,7 +694,7 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     window.location.href = "https://session-browser.invalid/settings/set/weather-city/" + encoded;
   });
 })();
-</script>"#
+</script>"##
     .replace("__WEATHER_CITY__", &escape_html(&settings.weather_city));
 
     format!(r#"<!doctype html>
