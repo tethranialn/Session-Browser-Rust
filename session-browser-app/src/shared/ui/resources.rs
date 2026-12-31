@@ -718,6 +718,11 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 .option.active {{ border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, #1b1f2a); color: white; }}
 .option:hover {{ border-color: var(--accent); }}
 .note {{ color: #929bb0; font-size: 12px; line-height: 1.5; }}
+.weather-city-setting {{ display: grid; gap: 9px; padding: 14px 0; border-top: 1px solid #303545; }}
+.weather-city-setting label {{ color: #c5cada; font-size: 13px; }}
+.weather-city-controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
+.weather-city-controls input {{ flex: 1 1 240px; min-width: 180px; padding: 8px 10px; border: 1px solid #4a5266; border-radius: 9px; background: #111722; color: #fff; font: inherit; }}
+.weather-city-controls .option {{ cursor: pointer; }}
 @media (max-width: 700px) {{ .setting {{ align-items: flex-start; flex-direction: column; }} .options {{ justify-content: flex-start; }} }}
 </style>
 </head>
