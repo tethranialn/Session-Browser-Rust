@@ -4,7 +4,7 @@ run-name: "{session::browser} [R] build for ${{ github.sha }}"
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "parity/rust-feature-parity"]
     paths:
       - "rust-core/**"
       - "session-browser-app/**"
@@ -313,7 +313,7 @@ jobs:
           }
 
       - name: Publish Windows prerelease
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/parity/rust-feature-parity')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
