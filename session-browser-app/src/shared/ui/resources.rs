@@ -672,6 +672,41 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
     .map(|(value, label, active)| setting_option("split-ratio", value, label, *active))
     .collect::<String>();
 
+    let weather_city_control = r##"<div class="weather-city-setting">
+<label for="weather-city-input">Город для виджета погоды</label>
+<div class="weather-city-controls">
+<input id="weather-city-input" type="text" maxlength="80" autocomplete="off" placeholder="Например, Paris или Москва" value="__WEATHER_CITY__">
+<a class="option" id="weather-city-save" href="#">Сохранить</a>
+<a class="option" href="https://session-browser.invalid/settings/set/weather-city/clear">Очистить</a>
+</div>
+<p class="note">Погода загружается только после выбора города. Название города отправляется Open-Meteo для поиска координат, затем запрашиваются текущие условия. IP-адрес виден этому сервису.</p>
+</div>
+<script>
+(() => {
+  const input = document.getElementById("weather-city-input");
+  const save = document.getElementById("weather-city-save");
+  if (!input || !save) return;
+  save.addEventListener("click", event => {
+    event.preventDefault();
+    const city = input.value.trim();
+    if (!city) {
+      window.location.href = "https://session-browser.invalid/settings/set/weather-city/clear";
+      return;
+    }
+    const bytes = new TextEncoder().encode(city);
+    if (bytes.length > 320) {
+      input.setCustomValidity("Название города слишком длинное.");
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity("");
+    const encoded = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    window.location.href = "https://session-browser.invalid/settings/set/weather-city/" + encoded;
+  });
+})();
+</script>"##
+    .replace("__WEATHER_CITY__", &escape_html(&settings.weather_city));
+
     format!(r#"<!doctype html>
 <html lang="ru">
 <head>
@@ -693,6 +728,11 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 .option.active {{ border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, #1b1f2a); color: white; }}
 .option:hover {{ border-color: var(--accent); }}
 .note {{ color: #929bb0; font-size: 12px; line-height: 1.5; }}
+.weather-city-setting {{ display: grid; gap: 9px; padding: 14px 0; border-top: 1px solid #303545; }}
+.weather-city-setting label {{ color: #c5cada; font-size: 13px; }}
+.weather-city-controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
+.weather-city-controls input {{ flex: 1 1 240px; min-width: 180px; padding: 8px 10px; border: 1px solid #4a5266; border-radius: 9px; background: #111722; color: #fff; font: inherit; }}
+.weather-city-controls .option {{ cursor: pointer; }}
 @media (max-width: 700px) {{ .setting {{ align-items: flex-start; flex-direction: column; }} .options {{ justify-content: flex-start; }} }}
 </style>
 </head>
@@ -709,6 +749,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 <div class="setting"><span class="label">Масштаб страниц</span><div class="options">{zoom_options}</div></div>
 <div class="setting"><span class="label">Ширина боковой панели</span><div class="options">{width_options}</div></div>
 <div class="setting"><span class="label">Разделение боковой панели</span><div class="options">{split_options}</div></div>
+{weather_city_control}
 </section>
 <section><h2>Разрешения сайтов по умолчанию</h2>
 <p class="note">Настройки применяются как общий fallback. Правило конкретного сайта важнее; разрешения группы имеют приоритет над глобальными. «Спрашивать» не даёт разрешение автоматически.</p>
@@ -1217,6 +1258,38 @@ fn start_page_widgets_html(settings: &BrowserSettings) -> String {
 </article>"#,
         );
     }
+    if !settings.weather_city.trim().is_empty() {
+        let (heading, refresh_label, loading_label, attribution) = if settings.language == "en" {
+            ("CURRENT WEATHER", "Refresh weather", "Loading weather…", "Weather data by Open-Meteo.com")
+        } else {
+            ("ПОГОДА СЕЙЧАС", "Обновить погоду", "Загружаем данные…", "Данные: Open-Meteo")
+        };
+        widgets.push_str(&format!(
+            r#"<article class="widget weather-widget" data-weather-city="{}">
+  <div class="weather-heading">
+    <div><div class="widget-label">{heading}</div><strong id="weather-place">{}</strong></div>
+    <button id="weather-refresh" class="weather-refresh" type="button" aria-label="{refresh_label}">↻</button>
+  </div>
+  <div class="weather-main">
+    <span id="weather-icon" class="weather-icon" aria-hidden="true">🌤️</span>
+    <strong id="weather-temperature" class="weather-temperature">—°</strong>
+    <span id="weather-description" class="weather-description">{loading_label}</span>
+  </div>
+  <div class="weather-details">
+    <span>{feels_label} <strong id="weather-feels-like">—</strong></span>
+    <span>{humidity_label} <strong id="weather-humidity">—</strong></span>
+    <span>{wind_label} <strong id="weather-wind">—</strong></span>
+  </div>
+  <div id="weather-status" class="weather-status" role="status">{loading_label}</div>
+  <div class="weather-attribution"><a href="https://open-meteo.com/en/licence" target="_blank" rel="noopener noreferrer">{attribution}</a></div>
+</article>"#,
+            escape_html(settings.weather_city.trim()),
+            escape_html(settings.weather_city.trim()),
+            feels_label = if settings.language == "en" { "Feels like" } else { "Ощущается" },
+            humidity_label = if settings.language == "en" { "Humidity" } else { "Влажность" },
+            wind_label = if settings.language == "en" { "Wind" } else { "Ветер" },
+        ));
+    }
     if widgets.is_empty() {
         return String::new();
     }
@@ -1234,6 +1307,7 @@ fn start_page_widgets_html(settings: &BrowserSettings) -> String {
   const showSeconds = __SHOW_SECONDS__;
   const clock = document.getElementById("start-clock");
   const date = document.getElementById("start-date");
+  const weather = document.querySelector(".weather-widget");
   const updateClock = () => {
     const now = new Date();
     if (clock) {
@@ -1250,6 +1324,134 @@ fn start_page_widgets_html(settings: &BrowserSettings) -> String {
   if (clock || date) {
     updateClock();
     window.setInterval(updateClock, 1000);
+  }
+
+  if (weather) {
+    const city = weather.dataset.weatherCity;
+    const place = document.getElementById("weather-place");
+    const icon = document.getElementById("weather-icon");
+    const temperature = document.getElementById("weather-temperature");
+    const description = document.getElementById("weather-description");
+    const feelsLike = document.getElementById("weather-feels-like");
+    const humidity = document.getElementById("weather-humidity");
+    const wind = document.getElementById("weather-wind");
+    const status = document.getElementById("weather-status");
+    const refresh = document.getElementById("weather-refresh");
+    const language = locale.startsWith("en") ? "en" : "ru";
+    let loading = false;
+    let activeController = null;
+
+    const conditions = {
+      0: ["☀️", "Ясно", "Clear sky"],
+      1: ["🌤️", "Преимущественно ясно", "Mainly clear"],
+      2: ["⛅", "Переменная облачность", "Partly cloudy"],
+      3: ["☁️", "Пасмурно", "Overcast"],
+      45: ["🌫️", "Туман", "Fog"],
+      48: ["🌫️", "Изморозевый туман", "Depositing rime fog"],
+      51: ["🌦️", "Лёгкая морось", "Light drizzle"],
+      53: ["🌦️", "Морось", "Drizzle"],
+      55: ["🌧️", "Сильная морось", "Dense drizzle"],
+      56: ["🌧️", "Ледяная морось", "Freezing drizzle"],
+      57: ["🌧️", "Сильная ледяная морось", "Dense freezing drizzle"],
+      61: ["🌧️", "Небольшой дождь", "Slight rain"],
+      63: ["🌧️", "Дождь", "Rain"],
+      65: ["🌧️", "Сильный дождь", "Heavy rain"],
+      66: ["🌧️", "Ледяной дождь", "Freezing rain"],
+      67: ["🌧️", "Сильный ледяной дождь", "Heavy freezing rain"],
+      71: ["🌨️", "Небольшой снег", "Slight snow"],
+      73: ["🌨️", "Снег", "Snow"],
+      75: ["❄️", "Сильный снег", "Heavy snow"],
+      77: ["❄️", "Снежная крупа", "Snow grains"],
+      80: ["🌦️", "Ливень", "Rain showers"],
+      81: ["🌧️", "Сильные ливни", "Heavy showers"],
+      82: ["⛈️", "Очень сильные ливни", "Violent showers"],
+      85: ["🌨️", "Снегопад", "Snow showers"],
+      86: ["❄️", "Сильный снегопад", "Heavy snow showers"],
+      95: ["⛈️", "Гроза", "Thunderstorm"],
+      96: ["⛈️", "Гроза с градом", "Thunderstorm with hail"],
+      99: ["⛈️", "Сильная гроза с градом", "Heavy thunderstorm with hail"]
+    };
+
+    const showWeatherError = message => {
+      description.textContent = language === "en" ? "Unavailable" : "Недоступно";
+      status.textContent = message;
+    };
+
+    const loadWeather = async () => {
+      if (loading) return;
+      loading = true;
+      if (activeController) activeController.abort();
+      activeController = new AbortController();
+      const timeout = window.setTimeout(() => activeController.abort(), 15000);
+      status.textContent = language === "en" ? "Updating weather…" : "Обновляем погоду…";
+      try {
+        const geocodingUrl = new URL("https://geocoding-api.open-meteo.com/v1/search");
+        geocodingUrl.search = new URLSearchParams({
+          name: city,
+          count: "1",
+          language: language,
+          format: "json"
+        }).toString();
+        const geocodingResponse = await fetch(geocodingUrl, {
+          signal: activeController.signal,
+          cache: "no-store"
+        });
+        if (!geocodingResponse.ok) throw new Error("geocoding");
+        const geocoding = await geocodingResponse.json();
+        const location = Array.isArray(geocoding.results) ? geocoding.results[0] : null;
+        if (!location) {
+          showWeatherError(language === "en" ? "City not found. Change it in Settings." : "Город не найден. Измените его в настройках.");
+          return;
+        }
+
+        const forecastUrl = new URL("https://api.open-meteo.com/v1/forecast");
+        forecastUrl.search = new URLSearchParams({
+          latitude: String(location.latitude),
+          longitude: String(location.longitude),
+          current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
+          timezone: "auto"
+        }).toString();
+        const forecastResponse = await fetch(forecastUrl, {
+          signal: activeController.signal,
+          cache: "no-store"
+        });
+        if (!forecastResponse.ok) throw new Error("forecast");
+        const forecast = await forecastResponse.json();
+        const current = forecast.current;
+        if (!current || !Number.isFinite(current.temperature_2m)) throw new Error("missing-current");
+
+        const condition = conditions[current.weather_code] || ["🌡️", language === "en" ? "Current conditions" : "Текущие условия", "Current conditions"];
+        const placeParts = [location.name, location.admin1, location.country].filter(Boolean);
+        place.textContent = placeParts.join(", ");
+        icon.textContent = condition[0];
+        temperature.textContent = Math.round(current.temperature_2m) + "°";
+        description.textContent = condition[language === "en" ? 2 : 1];
+        feelsLike.textContent = Number.isFinite(current.apparent_temperature)
+          ? Math.round(current.apparent_temperature) + "°" : "—";
+        humidity.textContent = Number.isFinite(current.relative_humidity_2m)
+          ? Math.round(current.relative_humidity_2m) + "%" : "—";
+        wind.textContent = Number.isFinite(current.wind_speed_10m)
+          ? Math.round(current.wind_speed_10m) + (language === "en" ? " km/h" : " км/ч") : "—";
+        const updatedAt = typeof current.time === "string"
+          ? current.time.split("T").pop().slice(0, 5)
+          : "";
+        status.textContent = updatedAt
+          ? (language === "en" ? "City local time " : "Местное время города ") + updatedAt
+          : (language === "en" ? "Updated" : "Данные обновлены");
+      } catch (error) {
+        const message = error && error.name === "AbortError"
+          ? (language === "en" ? "Request timed out. Try again." : "Время ожидания истекло. Повторите попытку.")
+          : (language === "en" ? "Weather service is unavailable. Try again later." : "Сервис погоды недоступен. Попробуйте позже.");
+        showWeatherError(message);
+      } finally {
+        window.clearTimeout(timeout);
+        loading = false;
+      }
+    };
+
+    if (refresh) refresh.addEventListener("click", loadWeather);
+    loadWeather();
+    window.setInterval(loadWeather, 30 * 60 * 1000);
   }
 
   const calendarTitle = document.getElementById("start-calendar-title");
@@ -1357,6 +1559,42 @@ mod tests {
             let private = start_page_html(&library, false, &settings);
             assert!(private.contains("История скрыта в анонимной вкладке"));
         }
+    }
+
+    #[test]
+    fn weather_widget_is_opt_in_and_escapes_the_selected_city() {
+        let mut settings = BrowserSettings::default();
+        settings.widgets_enabled = true;
+        settings.weather_city = "Paris <Centre>".to_owned();
+
+        let widget_markup = start_page_widgets_html(&settings);
+        assert!(widget_markup.contains("class=\"widget weather-widget\""));
+        assert!(widget_markup.contains("data-weather-city=\"Paris &lt;Centre&gt;\""));
+        assert!(widget_markup.contains("geocoding-api.open-meteo.com"));
+        assert!(widget_markup.contains("api.open-meteo.com/v1/forecast"));
+        assert!(widget_markup.contains("open-meteo.com/en/licence"));
+
+        let html = start_page_html(&BrowserLibrary::default(), true, &settings);
+        assert!(html.contains("class=\"widget weather-widget\""));
+        assert!(html.contains("data-weather-city=\"Paris &lt;Centre&gt;\""));
+
+        settings.widgets_enabled = false;
+        let disabled = start_page_html(&BrowserLibrary::default(), true, &settings);
+        // Styles and the guarded JS loader are part of the shared start-page
+        // template, but no weather card (and therefore no fetch) is activated.
+        assert!(!disabled.contains("<article class=\"widget weather-widget\""));
+        assert!(!disabled.contains("data-weather-city="));
+    }
+
+    #[test]
+    fn weather_city_is_editable_from_settings_and_escaped_in_the_input() {
+        let mut settings = BrowserSettings::default();
+        settings.weather_city = "Paris \"& <Centre>".to_owned();
+        let html = settings_page_html(&settings);
+        assert!(html.contains("weather-city-input"));
+        assert!(html.contains("Paris &quot;&amp; &lt;Centre&gt;"));
+        assert!(html.contains("settings/set/weather-city/clear"));
+        assert!(html.contains("TextEncoder"));
     }
 
     #[test]
