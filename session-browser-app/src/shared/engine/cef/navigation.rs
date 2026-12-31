@@ -1554,6 +1554,7 @@ enum SettingsAction {
     SidePanelWidth(u16),
     SplitRatio(f32),
     Zoom(f32),
+    WeatherCity(String),
     PermissionDefault(PermissionName, PermissionDefault),
     #[cfg(target_os = "windows")]
     CheckUpdatesNow,
@@ -1600,6 +1601,13 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
         "clock" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Clock, enabled)),
         "clock-seconds" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::ClockSeconds, enabled)),
         "calendar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Calendar, enabled)),
+        "weather-city" => {
+            if value == "clear" {
+                Some(SettingsAction::WeatherCity(String::new()))
+            } else {
+                decode_weather_city(value).map(SettingsAction::WeatherCity)
+            }
+        }
         "password-save-prompt" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::PasswordSavePrompt, enabled)),
         "battery" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Battery, enabled)),
         "keep-signed-in" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::KeepSignedIn, enabled)),
@@ -1649,6 +1657,34 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
         },
         _ => None,
     }
+}
+
+fn decode_weather_city(hex: &str) -> Option<String> {
+    if hex.is_empty()
+        || hex.len() > 640
+        || hex.len() % 2 != 0
+        || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+
+    let bytes = hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let city = String::from_utf8(bytes).ok()?;
+    let city = city.trim();
+    if city.is_empty()
+        || city.chars().count() > 80
+        || city.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(city.to_owned())
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
@@ -1712,6 +1748,7 @@ fn apply_settings_action(
         SettingsAction::SidePanelWidth(width) => settings.side_panel_width = width,
         SettingsAction::SplitRatio(ratio) => settings.split_ratio = ratio,
         SettingsAction::Zoom(zoom) => settings.zoom = zoom,
+        SettingsAction::WeatherCity(city) => settings.weather_city = city,
         SettingsAction::PermissionDefault(permission, value) => {
             settings.set_permission_default(permission, value);
         }
@@ -2796,6 +2833,48 @@ fn apply_library_action(
     }
 }
 
+
+#[cfg(test)]
+mod weather_city_route_tests {
+    use super::*;
+
+    #[test]
+    fn weather_city_route_decodes_utf8_and_supports_explicit_clear() {
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/weather-city/5061726973"),
+            Some(SettingsAction::WeatherCity("Paris".to_owned()))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/weather-city/d09cd0bed181d0bad0b2d0b0"),
+            Some(SettingsAction::WeatherCity("Москва".to_owned()))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/weather-city/clear"),
+            Some(SettingsAction::WeatherCity(String::new()))
+        );
+    }
+
+    #[test]
+    fn weather_city_route_rejects_malformed_or_ambiguous_values() {
+        for url in [
+            "https://session-browser.invalid/settings/set/weather-city/",
+            "https://session-browser.invalid/settings/set/weather-city/5",
+            "https://session-browser.invalid/settings/set/weather-city/zz",
+            "https://session-browser.invalid/settings/set/weather-city/ff",
+            "https://session-browser.invalid/settings/set/weather-city/00",
+            "https://session-browser.invalid/settings/set/weather-city/20",
+            "https://session-browser.invalid/settings/set/weather-city/5061726973/extra",
+            "https://session-browser.invalid/settings/set/weather-city/5061726973?next=https://evil.test/",
+            "https://attacker.invalid/settings/set/weather-city/5061726973",
+        ] {
+            assert_eq!(parse_settings_action(url), None, "accepted unsafe route: {url}");
+        }
+
+        let too_long = "61".repeat(321);
+        let url = format!("https://session-browser.invalid/settings/set/weather-city/{too_long}");
+        assert_eq!(parse_settings_action(&url), None);
+    }
+}
 
 #[cfg(test)]
 mod password_vault_route_tests {
