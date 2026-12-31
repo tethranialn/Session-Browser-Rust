@@ -273,15 +273,25 @@ fn site_permissions_page_html(
     let rows = crate::shared::sessions::context::SITE_PERMISSION_NAMES
         .iter()
         .map(|permission| {
-            let decision = permissions
-                .iter()
-                .find(|(name, _)| name == permission)
-                .and_then(|(_, decision)| *decision);
-            let inherited = inherited_defaults
-                .iter()
-                .find(|(name, _)| name == permission)
-                .map(|(_, value)| *value)
-                .unwrap_or(PermissionDefault::Ask);
+            // Private pages must not reveal site decisions or inherited rules,
+            // even if a future caller accidentally passes regular-profile data.
+            let decision = if can_edit {
+                permissions
+                    .iter()
+                    .find(|(name, _)| name == permission)
+                    .and_then(|(_, decision)| *decision)
+            } else {
+                None
+            };
+            let inherited = if can_edit {
+                inherited_defaults
+                    .iter()
+                    .find(|(name, _)| name == permission)
+                    .map(|(_, value)| *value)
+                    .unwrap_or(PermissionDefault::Ask)
+            } else {
+                PermissionDefault::Ask
+            };
             let status = match decision {
                 Some(PermissionDecision::Allow) => "Разрешено (правило сайта)",
                 Some(PermissionDecision::Deny) => "Запрещено (правило сайта)",
@@ -1447,7 +1457,10 @@ mod tests {
             &inherited,
             false,
         );
-        assert!(private.contains("Анонимной вкладке"));
+        assert!(private.contains("анонимной вкладке"));
+        assert!(private.contains("Ask: запросы пока запрещены"));
+        assert!(!private.contains("Разрешено (правило сайта)"));
+        assert!(!private.contains("Разрешено по правилу группы/браузера"));
         assert!(!private.contains("/permissions/set/"));
         assert!(!private.contains("/permissions/reset/"));
     }
