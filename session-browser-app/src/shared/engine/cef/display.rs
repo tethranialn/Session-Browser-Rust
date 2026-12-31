@@ -16,15 +16,17 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_address_change(
             &self,
-            mut browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
+            let mut browser = browser;
             let mut inner = self.inner.lock().expect("Failed to lock inner");
             inner.on_address_change(browser.as_deref_mut(), frame, url, &self.tab_id);
         }
 
-        fn on_title_change(&self, mut browser: Option<&mut Browser>, title: Option<&CefString>) {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let mut browser = browser;
             let title_text = title.map(ToString::to_string);
             {
                 let mut inner = self.inner.lock().expect("Failed to lock inner");
