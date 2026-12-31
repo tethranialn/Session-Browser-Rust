@@ -1558,14 +1558,14 @@ mod tests {
         settings.weather_city = "Paris <Centre>".to_owned();
 
         let widget_markup = start_page_widgets_html(&settings);
-        assert!(widget_markup.contains("class=\"weather-widget\""));
+        assert!(widget_markup.contains("class=\"widget weather-widget\""));
         assert!(widget_markup.contains("data-weather-city=\"Paris &lt;Centre&gt;\""));
         assert!(widget_markup.contains("geocoding-api.open-meteo.com"));
         assert!(widget_markup.contains("api.open-meteo.com/v1/forecast"));
         assert!(widget_markup.contains("open-meteo.com/en/licence"));
 
         let html = start_page_html(&BrowserLibrary::default(), true, &settings);
-        assert!(html.contains("class=\"weather-widget\""));
+        assert!(html.contains("class=\"widget weather-widget\""));
         assert!(html.contains("data-weather-city=\"Paris &lt;Centre&gt;\""));
 
         settings.widgets_enabled = false;
