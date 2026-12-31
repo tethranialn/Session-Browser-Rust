@@ -132,7 +132,8 @@ impl Default for BrowserSettings {
             split_ratio: 0.5,
             group_name_max_length: 24,
             tab_name_max_length: 26,
-            hidden_widgets: Vec::new(),
+            // Match the Electron reference: new optional widgets start hidden.
+            hidden_widgets: vec!["calendar".into()],
             hidden_buttons: Vec::new(),
         }
     }

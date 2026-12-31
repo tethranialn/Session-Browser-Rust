@@ -1166,6 +1166,7 @@ fn start_page_html(
 
     template
         .replace("<!-- session-browser-css -->", &format!("<style>{stylesheet}</style>"))
+        .replace("<html lang=\"ru\">", &format!("<html lang=\"{}\">", escape_html(&settings.language)))
         .replace("<body data-theme=\"dark\" data-locale=\"ru\" style=\"--accent:#8999f7\">", &format!("<body {theme_attributes}>"))
         .replace("<!-- session-browser-search-action -->", settings.search_provider.search_form_action())
         .replace("<!-- session-browser-widgets -->", &widgets)
@@ -1366,12 +1367,12 @@ mod tests {
         let settings = BrowserSettings::default();
         let html = settings_page_html(&settings);
         assert!(html.contains("Календарь на стартовой странице"));
-        assert!(html.contains("settings/set/calendar/0"));
-
-        let mut hidden = settings;
-        hidden.hidden_widgets.push("calendar".to_owned());
-        let html = settings_page_html(&hidden);
         assert!(html.contains("settings/set/calendar/1"));
+
+        let mut visible = settings;
+        visible.hidden_widgets.retain(|name| name != "calendar");
+        let html = settings_page_html(&visible);
+        assert!(html.contains("settings/set/calendar/0"));
     }
 
     #[test]

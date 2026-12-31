@@ -1251,7 +1251,6 @@ wrap_browser_process_handler! {
                 open_start_page,
                 library,
                 anonymous_tab,
-                search_provider,
                 start_page_settings,
                 other_saved_groups,
             ) = {
@@ -1277,7 +1276,6 @@ wrap_browser_process_handler! {
                 let open_start_page = session_context.settings().open_start_page_on_startup;
                 let library = session_context.library().clone();
                 let anonymous_tab = session_context.is_anonymous_tab(&active_tab_id);
-                let search_provider = session_context.settings().search_provider;
                 let start_page_settings = session_context.settings().clone();
                 let active_group_id = session_context
                     .workspace()
@@ -1310,7 +1308,6 @@ wrap_browser_process_handler! {
                     open_start_page,
                     library,
                     anonymous_tab,
-                    search_provider,
                     start_page_settings,
                     other_saved_groups,
                 )
