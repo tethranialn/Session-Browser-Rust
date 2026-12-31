@@ -1107,6 +1107,14 @@ mod download_action_tests {
             Some(SettingsAction::Boolean(SettingsBoolean::Sidebar, false))
         );
         assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/calendar/1"),
+            Some(SettingsAction::Boolean(SettingsBoolean::Calendar, true))
+        );
+        assert_eq!(
+            parse_settings_action("https://session-browser.invalid/settings/set/calendar/2"),
+            None
+        );
+        assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/auto-suspend-minutes/30"),
             Some(SettingsAction::AutoSuspendMinutes(30))
         );
@@ -1523,6 +1531,7 @@ enum SettingsBoolean {
     BookmarksBar,
     Clock,
     ClockSeconds,
+    Calendar,
     Battery,
     KeepSignedIn,
     OpenStartPage,
@@ -1586,6 +1595,7 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
         "bookmarks-bar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::BookmarksBar, enabled)),
         "clock" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Clock, enabled)),
         "clock-seconds" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::ClockSeconds, enabled)),
+        "calendar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Calendar, enabled)),
         "battery" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Battery, enabled)),
         "keep-signed-in" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::KeepSignedIn, enabled)),
         "open-start-page" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::OpenStartPage, enabled)),
@@ -1679,6 +1689,13 @@ fn apply_settings_action(
             SettingsBoolean::BookmarksBar => settings.bookmarks_bar_enabled = enabled,
             SettingsBoolean::Clock => settings.show_clock = enabled,
             SettingsBoolean::ClockSeconds => settings.show_clock_seconds = enabled,
+            SettingsBoolean::Calendar => {
+                if enabled {
+                    settings.hidden_widgets.retain(|name| name != "calendar");
+                } else if !settings.hidden_widgets.iter().any(|name| name == "calendar") {
+                    settings.hidden_widgets.push("calendar".to_owned());
+                }
+            }
             SettingsBoolean::Battery => settings.show_battery = enabled,
             SettingsBoolean::KeepSignedIn => settings.keep_signed_in = enabled,
             SettingsBoolean::OpenStartPage => settings.open_start_page_on_startup = enabled,

@@ -313,7 +313,7 @@ jobs:
           }
 
       - name: Publish Windows prerelease
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -323,7 +323,7 @@ jobs:
           $shortSha = $env:RELEASE_COMMIT_SHA.Substring(0, 7)
           $title = "{session::browser} [R] $version ($shortSha)"
           $notes = @"
-          Automated Windows x64 development installer.
+          Automated Windows x64 development installer. Published only after the CEF build, application tests, installer compilation, installation and startup smoke test succeed.
 
           - Version: $version
           - Commit: $env:RELEASE_COMMIT_SHA

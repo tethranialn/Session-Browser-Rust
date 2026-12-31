@@ -20,13 +20,24 @@ pub fn start_page_url(library: &BrowserLibrary, show_history: bool) -> String {
     start_page_url_with_provider(library, show_history, SearchProvider::Google)
 }
 
-/// Build the bundled start page using the saved search provider.
+/// Compatibility wrapper for callers that only need to choose a search provider.
 pub fn start_page_url_with_provider(
     library: &BrowserLibrary,
     show_history: bool,
     search_provider: SearchProvider,
 ) -> String {
-    let html = start_page_html(library, show_history, search_provider);
+    let mut settings = BrowserSettings::default();
+    settings.search_provider = search_provider;
+    start_page_url_with_settings(library, show_history, &settings)
+}
+
+/// Build the bundled start page from the persisted browser settings.
+pub fn start_page_url_with_settings(
+    library: &BrowserLibrary,
+    show_history: bool,
+    settings: &BrowserSettings,
+) -> String {
+    let html = start_page_html(library, show_history, settings);
     let encoded = CefString::from(&base64_encode(Some(html.as_bytes())));
     let encoded = CefString::from(&uriencode(Some(&encoded), 0)).to_string();
     format!("data:text/html;base64,{encoded}")
@@ -558,6 +569,7 @@ fn settings_page_html(settings: &BrowserSettings) -> String {
         ("bookmarks-bar", "Панель закладок", settings.bookmarks_bar_enabled),
         ("clock", "Часы на стартовой странице", settings.show_clock),
         ("clock-seconds", "Показывать секунды", settings.show_clock_seconds),
+        ("calendar", "Календарь на стартовой странице", !settings.hidden_widgets.iter().any(|name| name == "calendar")),
         ("battery", "Индикатор батареи", settings.show_battery),
         ("keep-signed-in", "Сохранять временные cookies после перезапуска", settings.keep_signed_in),
         ("open-start-page", "Открывать стартовую страницу при запуске", settings.open_start_page_on_startup),
@@ -695,7 +707,7 @@ h2 {{ margin: 0 0 14px; font-size: 17px; }}
 <section><h2>Производительность и запуск</h2>
 <div class="setting"><span class="label">Пауза неактивных вкладок</span><div class="options">{suspend_options}</div></div>
 {update_check_button}
-<p class="note">Поисковая система применяется к поиску выделенного текста из контекстного меню. Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок и применение внешнего оформления будут подключены отдельным этапом. Анонимные профили всегда остаются непостоянными.</p>
+<p class="note">Поисковая система применяется к поиску выделенного текста из контекстного меню. Часы, календарь и тема стартовой страницы используют настройки браузера. Сохранение временных cookies влияет на новые CEF-контексты; для изменения уже открытого профиля перезапустите браузер. Автоматическая приостановка вкладок остаётся отдельной задачей. Анонимные профили всегда остаются непостоянными.</p>
 </section>
 </body>
 </html>"#,
@@ -1102,7 +1114,7 @@ fn format_bytes(bytes: u64) -> String {
 fn start_page_html(
     library: &BrowserLibrary,
     show_history: bool,
-    search_provider: SearchProvider,
+    settings: &BrowserSettings,
 ) -> String {
     let template = include_str!("../../../resources/home.html");
     let stylesheet = include_str!("../../../resources/home.css");
@@ -1132,17 +1144,156 @@ fn start_page_html(
             .collect::<String>()
     };
 
+    let theme = match settings.theme {
+        Theme::Dark => "dark",
+        Theme::Light => "light",
+        Theme::System => "system",
+    };
+    let accent = if settings.accent_color.len() == 7
+        && settings.accent_color.starts_with('#')
+        && settings.accent_color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        settings.accent_color.as_str()
+    } else {
+        "#8999f7"
+    };
+    let theme_attributes = format!(
+        "data-theme=\"{theme}\" data-locale=\"{}\" style=\"--accent:{}\"",
+        escape_html(&settings.language),
+        accent,
+    );
+    let widgets = start_page_widgets_html(settings);
+
     template
-        .replace(
-            "<!-- session-browser-css -->",
-            &format!("<style>{stylesheet}</style>"),
-        )
-        .replace(
-            "<!-- session-browser-search-action -->",
-            search_provider.search_form_action(),
-        )
+        .replace("<!-- session-browser-css -->", &format!("<style>{stylesheet}</style>"))
+        .replace("<!-- session-browser-theme -->", &theme_attributes)
+        .replace("<!-- session-browser-search-action -->", settings.search_provider.search_form_action())
+        .replace("<!-- session-browser-widgets -->", &widgets)
         .replace("<!-- session-browser-bookmarks -->", &bookmarks)
         .replace("<!-- session-browser-history -->", &history)
+}
+
+/// Render only locally available start-page widgets. No remote service or
+/// account data is loaded while the user is on the bundled start page.
+fn start_page_widgets_html(settings: &BrowserSettings) -> String {
+    if !settings.widgets_enabled {
+        return String::new();
+    }
+
+    let mut widgets = String::new();
+    if settings.show_clock {
+        widgets.push_str(
+            r#"<article class="widget clock-widget">
+  <div class="widget-label">МЕСТНОЕ ВРЕМЯ</div>
+  <time id="start-clock" class="clock-time" aria-label="Текущее время">--:--</time>
+  <div id="start-date" class="widget-subtitle"></div>
+</article>"#,
+        );
+    }
+    if !settings.hidden_widgets.iter().any(|name| name == "calendar") {
+        widgets.push_str(
+            r#"<article class="widget calendar-widget" aria-label="Календарь">
+  <div class="widget-label">КАЛЕНДАРЬ</div>
+  <div class="calendar-heading">
+    <strong id="start-calendar-title"></strong>
+    <div class="calendar-nav">
+      <button id="calendar-prev" type="button" aria-label="Предыдущий месяц">‹</button>
+      <button id="calendar-next" type="button" aria-label="Следующий месяц">›</button>
+    </div>
+  </div>
+  <div id="start-calendar-weekdays" class="calendar-weekdays"></div>
+  <div id="start-calendar-days" class="calendar-days"></div>
+</article>"#,
+        );
+    }
+    if widgets.is_empty() {
+        return String::new();
+    }
+
+    let show_seconds = if settings.show_clock_seconds { "true" } else { "false" };
+    let locale = if settings.language == "en" { "en-GB" } else { "ru-RU" };
+    let mut html = String::from(
+        r#"<section class="widgets">
+  <div class="section-title">Виджеты</div>
+  <div class="widget-grid">__WIDGETS__</div>
+</section>
+<script>
+(() => {
+  const locale = "__LOCALE__";
+  const showSeconds = __SHOW_SECONDS__;
+  const clock = document.getElementById("start-clock");
+  const date = document.getElementById("start-date");
+  const updateClock = () => {
+    const now = new Date();
+    if (clock) {
+      clock.textContent = new Intl.DateTimeFormat(locale, {
+        hour: "2-digit", minute: "2-digit", ...(showSeconds ? { second: "2-digit" } : {})
+      }).format(now);
+    }
+    if (date) {
+      date.textContent = new Intl.DateTimeFormat(locale, {
+        weekday: "long", day: "numeric", month: "long", year: "numeric"
+      }).format(now);
+    }
+  };
+  if (clock || date) {
+    updateClock();
+    window.setInterval(updateClock, 1000);
+  }
+
+  const calendarTitle = document.getElementById("start-calendar-title");
+  const weekdays = document.getElementById("start-calendar-weekdays");
+  const days = document.getElementById("start-calendar-days");
+  if (calendarTitle && weekdays && days) {
+    const today = new Date();
+    let monthCursor = new Date(today.getFullYear(), today.getMonth(), 1);
+    const weekdayFormatter = new Intl.DateTimeFormat(locale, { weekday: "short" });
+    const dateFormatter = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
+    const monday = new Date(2024, 0, 1);
+    for (let index = 0; index < 7; index += 1) {
+      const day = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index);
+      const label = document.createElement("span");
+      label.textContent = weekdayFormatter.format(day);
+      weekdays.append(label);
+    }
+    const renderCalendar = () => {
+      calendarTitle.textContent = dateFormatter.format(monthCursor);
+      days.replaceChildren();
+      const firstWeekday = (monthCursor.getDay() + 6) % 7;
+      const daysInMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
+      const totalCells = Math.ceil((firstWeekday + daysInMonth) / 7) * 7;
+      for (let cell = 0; cell < totalCells; cell += 1) {
+        const dayNumber = cell - firstWeekday + 1;
+        const dateValue = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), dayNumber);
+        const cellNode = document.createElement("span");
+        const inMonth = dayNumber >= 1 && dayNumber <= daysInMonth;
+        cellNode.className = "calendar-day" + (inMonth ? "" : " adjacent");
+        if (inMonth && dateValue.getFullYear() === today.getFullYear()
+            && dateValue.getMonth() === today.getMonth()
+            && dateValue.getDate() === today.getDate()) {
+          cellNode.classList.add("today");
+        }
+        cellNode.textContent = String(dateValue.getDate());
+        days.append(cellNode);
+      }
+    };
+    document.getElementById("calendar-prev").addEventListener("click", () => {
+      monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1);
+      renderCalendar();
+    });
+    document.getElementById("calendar-next").addEventListener("click", () => {
+      monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
+      renderCalendar();
+    });
+    renderCalendar();
+  }
+})();
+</script>"#,
+    );
+    html = html.replace("__WIDGETS__", &widgets);
+    html = html.replace("__LOCALE__", locale);
+    html = html.replace("__SHOW_SECONDS__", show_seconds);
+    html
 }
 
 fn render_library_link(url: &str, title: &str) -> String {
@@ -1187,10 +1338,12 @@ mod tests {
             (SearchProvider::Bing, "https://www.bing.com/search"),
             (SearchProvider::DuckDuckGo, "https://duckduckgo.com/"),
         ] {
-            let regular = start_page_html(&library, true, provider);
+            let mut settings = BrowserSettings::default();
+            settings.search_provider = provider;
+            let regular = start_page_html(&library, true, &settings);
             assert!(regular.contains(&format!("action=\"{expected}\"")));
             assert!(!regular.contains("session-browser-search-action"));
-            let private = start_page_html(&library, false, provider);
+            let private = start_page_html(&library, false, &settings);
             assert!(private.contains("История скрыта в анонимной вкладке"));
         }
     }
@@ -1206,6 +1359,45 @@ mod tests {
         assert!(html.contains("settings/set/zoom/1_25"));
         assert!(html.contains("settings/set/zoom/2_0"));
         assert!(html.contains("settings/set/zoom/1_25\">125%</a>"));
+    }
+
+    #[test]
+    fn settings_page_exposes_calendar_visibility_control() {
+        let settings = BrowserSettings::default();
+        let html = settings_page_html(&settings);
+        assert!(html.contains("Календарь на стартовой странице"));
+        assert!(html.contains("settings/set/calendar/0"));
+
+        let mut hidden = settings;
+        hidden.hidden_widgets.push("calendar".to_owned());
+        let html = settings_page_html(&hidden);
+        assert!(html.contains("settings/set/calendar/1"));
+    }
+
+    #[test]
+    fn start_page_widgets_follow_saved_visibility_and_language_settings() {
+        let library = BrowserLibrary::default();
+        let mut settings = BrowserSettings::default();
+        settings.show_clock_seconds = true;
+        settings.language = "en".to_owned();
+        let regular = start_page_html(&library, true, &settings);
+        assert!(regular.contains("id=\"start-clock\""));
+        assert!(regular.contains("id=\"start-calendar-days\""));
+        assert!(regular.contains("const locale = \"en-GB\";"));
+        assert!(regular.contains("const showSeconds = true;"));
+        assert!(regular.contains("data-theme=\"dark\" data-locale=\"en\""));
+        assert!(regular.contains("--accent:#8999f7"));
+
+        settings.show_clock = false;
+        settings.hidden_widgets.push("calendar".to_owned());
+        let without_widgets = start_page_html(&library, true, &settings);
+        assert!(!without_widgets.contains("id=\"start-clock\""));
+        assert!(!without_widgets.contains("id=\"start-calendar-days\""));
+        assert!(!without_widgets.contains("id=\"calendar-prev\""));
+
+        settings.widgets_enabled = false;
+        let globally_disabled = start_page_html(&library, true, &settings);
+        assert!(!globally_disabled.contains("class=\"widgets\""));
     }
 
     #[test]

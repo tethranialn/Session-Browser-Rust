@@ -585,10 +585,10 @@ fn create_saved_browser_view(
         }
         let navigation_policy = context.navigation_policy(tab_id).ok()?;
         let request_context = context.context_for_tab(tab_id).ok()?.clone();
-        let start_page_url = resources::start_page_url_with_provider(
+        let start_page_url = resources::start_page_url_with_settings(
             context.library(),
             true,
-            context.settings().search_provider,
+            context.settings(),
         );
         let open_start_page = context.settings().open_start_page_on_startup;
         let url_to_load = saved_url.unwrap_or_else(|| {
@@ -786,10 +786,10 @@ pub(super) fn open_tab_in_window(
                 return false;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(
+        let start_page_url = resources::start_page_url_with_settings(
             context.library(),
             !anonymous,
-            context.settings().search_provider,
+            context.settings(),
         );
         let url_to_load = initial_url.unwrap_or_else(|| start_page_url.clone());
         (tab_id, policy, request_context, start_page_url, url_to_load)
@@ -958,10 +958,10 @@ pub(super) fn reopen_closed_tab_in_window(
                 return false;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(
+        let start_page_url = resources::start_page_url_with_settings(
             context.library(),
             true,
-            context.settings().search_provider,
+            context.settings(),
         );
         let url_to_load = context
             .tab_url(&tab_id)
@@ -1252,6 +1252,7 @@ wrap_browser_process_handler! {
                 library,
                 anonymous_tab,
                 search_provider,
+                start_page_settings,
                 other_saved_groups,
             ) = {
                 let mut session_context = self
@@ -1277,6 +1278,7 @@ wrap_browser_process_handler! {
                 let library = session_context.library().clone();
                 let anonymous_tab = session_context.is_anonymous_tab(&active_tab_id);
                 let search_provider = session_context.settings().search_provider;
+                let start_page_settings = session_context.settings().clone();
                 let active_group_id = session_context
                     .workspace()
                     .groups()
@@ -1309,6 +1311,7 @@ wrap_browser_process_handler! {
                     library,
                     anonymous_tab,
                     search_provider,
+                    start_page_settings,
                     other_saved_groups,
                 )
             };
@@ -1318,7 +1321,7 @@ wrap_browser_process_handler! {
             let handler = SessionHandler::new(use_alloy_style, self.session_context.clone());
             let window_tabs = Arc::new(Mutex::new(None));
             let internal_start_page_url =
-                resources::start_page_url_with_provider(&library, !anonymous_tab, search_provider);
+                resources::start_page_url_with_settings(&library, !anonymous_tab, &start_page_settings);
             let mut client = self
                 .client_for_tab(
                     &active_tab_id,
@@ -1537,7 +1540,7 @@ pub(super) fn open_new_browser_window_at_url(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(context.library(), !anonymous, context.settings().search_provider);
+        let start_page_url = resources::start_page_url_with_settings(context.library(), !anonymous, context.settings());
         let url_to_load = initial_url.unwrap_or_else(|| start_page_url.clone());
         (tab_id, navigation_policy, request_context, start_page_url, url_to_load)
     };
@@ -1634,7 +1637,7 @@ pub(super) fn open_isolated_group_window(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
+        let start_page_url = resources::start_page_url_with_settings(context.library(), true, context.settings());
         (group_id, tab_id, navigation_policy, request_context, start_page_url)
     };
 
@@ -1733,7 +1736,7 @@ pub(super) fn open_group_in_new_window(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
+        let start_page_url = resources::start_page_url_with_settings(context.library(), true, context.settings());
         (tab_id, navigation_policy, request_context, start_page_url)
     };
 
@@ -1829,7 +1832,7 @@ pub(super) fn reopen_closed_browser_tab(
                 return;
             }
         };
-        let start_page_url = resources::start_page_url_with_provider(context.library(), true, context.settings().search_provider);
+        let start_page_url = resources::start_page_url_with_settings(context.library(), true, context.settings());
         let url_to_load = context
             .tab_url(&tab_id)
             .map(str::to_owned)
