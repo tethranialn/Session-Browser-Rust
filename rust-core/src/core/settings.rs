@@ -286,6 +286,7 @@ mod tests {
         assert_eq!(settings.search_provider, SearchProvider::Google);
         assert!(settings.keep_signed_in);
         assert!(settings.password_save_prompt_enabled);
+        assert!(settings.hidden_widgets.iter().any(|name| name == "calendar"));
     }
 
     #[test]

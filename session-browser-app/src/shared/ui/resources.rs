@@ -1381,6 +1381,7 @@ mod tests {
         let mut settings = BrowserSettings::default();
         settings.show_clock_seconds = true;
         settings.language = "en".to_owned();
+        settings.hidden_widgets.retain(|name| name != "calendar");
         let regular = start_page_html(&library, true, &settings);
         assert!(regular.contains("id=\"start-clock\""));
         assert!(regular.contains("id=\"start-calendar-days\""));
