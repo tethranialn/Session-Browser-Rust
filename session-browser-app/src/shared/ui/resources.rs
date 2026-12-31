@@ -1244,27 +1244,35 @@ fn start_page_widgets_html(settings: &BrowserSettings) -> String {
         );
     }
     if !settings.weather_city.trim().is_empty() {
+        let (heading, refresh_label, loading_label, attribution) = if settings.language == "en" {
+            ("CURRENT WEATHER", "Refresh weather", "Loading weather…", "Weather data by Open-Meteo.com")
+        } else {
+            ("ПОГОДА СЕЙЧАС", "Обновить погоду", "Загружаем данные…", "Данные: Open-Meteo")
+        };
         widgets.push_str(&format!(
             r#"<article class="widget weather-widget" data-weather-city="{}">
   <div class="weather-heading">
-    <div><div class="widget-label">ПОГОДА СЕЙЧАС</div><strong id="weather-place">{}</strong></div>
-    <button id="weather-refresh" class="weather-refresh" type="button" aria-label="Обновить погоду">↻</button>
+    <div><div class="widget-label">{heading}</div><strong id="weather-place">{}</strong></div>
+    <button id="weather-refresh" class="weather-refresh" type="button" aria-label="{refresh_label}">↻</button>
   </div>
   <div class="weather-main">
     <span id="weather-icon" class="weather-icon" aria-hidden="true">🌤️</span>
     <strong id="weather-temperature" class="weather-temperature">—°</strong>
-    <span id="weather-description" class="weather-description">Загрузка…</span>
+    <span id="weather-description" class="weather-description">{loading_label}</span>
   </div>
   <div class="weather-details">
-    <span>Ощущается <strong id="weather-feels-like">—</strong></span>
-    <span>Влажность <strong id="weather-humidity">—</strong></span>
-    <span>Ветер <strong id="weather-wind">—</strong></span>
+    <span>{feels_label} <strong id="weather-feels-like">—</strong></span>
+    <span>{humidity_label} <strong id="weather-humidity">—</strong></span>
+    <span>{wind_label} <strong id="weather-wind">—</strong></span>
   </div>
-  <div id="weather-status" class="weather-status" role="status">Загружаем данные…</div>
-  <div class="weather-attribution">Данные: Open-Meteo</div>
+  <div id="weather-status" class="weather-status" role="status">{loading_label}</div>
+  <div class="weather-attribution"><a href="https://open-meteo.com/en/licence" target="_blank" rel="noopener noreferrer">{attribution}</a></div>
 </article>"#,
             escape_html(settings.weather_city.trim()),
             escape_html(settings.weather_city.trim()),
+            feels_label = if settings.language == "en" { "Feels like" } else { "Ощущается" },
+            humidity_label = if settings.language == "en" { "Humidity" } else { "Влажность" },
+            wind_label = if settings.language == "en" { "Wind" } else { "Ветер" },
         ));
     }
     if widgets.is_empty() {
@@ -1409,11 +1417,11 @@ fn start_page_widgets_html(settings: &BrowserSettings) -> String {
           ? Math.round(current.relative_humidity_2m) + "%" : "—";
         wind.textContent = Number.isFinite(current.wind_speed_10m)
           ? Math.round(current.wind_speed_10m) + (language === "en" ? " km/h" : " км/ч") : "—";
-        const updatedAt = current.time
-          ? new Date(current.time).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+        const updatedAt = typeof current.time === "string"
+          ? current.time.split("T").pop().slice(0, 5)
           : "";
         status.textContent = updatedAt
-          ? (language === "en" ? "Updated " : "Обновлено в ") + updatedAt
+          ? (language === "en" ? "City local time " : "Местное время города ") + updatedAt
           : (language === "en" ? "Updated" : "Данные обновлены");
       } catch (error) {
         const message = error && error.name === "AbortError"
