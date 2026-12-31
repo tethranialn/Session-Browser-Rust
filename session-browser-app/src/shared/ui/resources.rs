@@ -1570,8 +1570,10 @@ mod tests {
 
         settings.widgets_enabled = false;
         let disabled = start_page_html(&BrowserLibrary::default(), true, &settings);
-        assert!(!disabled.contains("weather-widget"));
-        assert!(!disabled.contains("geocoding-api.open-meteo.com"));
+        // Styles and the guarded JS loader are part of the shared start-page
+        // template, but no weather card (and therefore no fetch) is activated.
+        assert!(!disabled.contains("<article class=\"widget weather-widget\""));
+        assert!(!disabled.contains("data-weather-city="));
     }
 
     #[test]
