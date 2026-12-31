@@ -1096,12 +1096,15 @@ mod download_action_tests {
             parse_settings_action("https://session-browser.invalid/settings/set/search-provider/duckduckgo"),
             Some(SettingsAction::SearchProvider(SearchProvider::DuckDuckGo))
         );
-        assert_eq!(
-            parse_settings_action("https://session-browser.invalid/settings/set/permission-default/notifications-grant",
-            "https://session-browser.invalid/settings/set/permission-default/unknown-allow",
-            "https://session-browser.invalid/settings/set/search-provider/evil"),
-            None
-        );
+        assert!(parse_settings_action(
+            "https://session-browser.invalid/settings/set/permission-default/notifications-grant"
+        ).is_none());
+        assert!(parse_settings_action(
+            "https://session-browser.invalid/settings/set/permission-default/unknown-allow"
+        ).is_none());
+        assert!(parse_settings_action(
+            "https://session-browser.invalid/settings/set/search-provider/evil"
+        ).is_none());
         assert_eq!(
             parse_settings_action("https://session-browser.invalid/settings/set/sidebar/0"),
             Some(SettingsAction::Boolean(SettingsBoolean::Sidebar, false))
@@ -1533,6 +1536,7 @@ enum SettingsBoolean {
     ClockSeconds,
     Calendar,
     Battery,
+    PasswordSavePrompt,
     KeepSignedIn,
     OpenStartPage,
     CheckUpdates,
@@ -1596,6 +1600,7 @@ fn parse_settings_action(url: &str) -> Option<SettingsAction> {
         "clock" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Clock, enabled)),
         "clock-seconds" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::ClockSeconds, enabled)),
         "calendar" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Calendar, enabled)),
+        "password-save-prompt" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::PasswordSavePrompt, enabled)),
         "battery" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::Battery, enabled)),
         "keep-signed-in" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::KeepSignedIn, enabled)),
         "open-start-page" => parse_bool(value).map(|enabled| SettingsAction::Boolean(SettingsBoolean::OpenStartPage, enabled)),
@@ -1697,6 +1702,7 @@ fn apply_settings_action(
                 }
             }
             SettingsBoolean::Battery => settings.show_battery = enabled,
+            SettingsBoolean::PasswordSavePrompt => settings.password_save_prompt_enabled = enabled,
             SettingsBoolean::KeepSignedIn => settings.keep_signed_in = enabled,
             SettingsBoolean::OpenStartPage => settings.open_start_page_on_startup = enabled,
             SettingsBoolean::CheckUpdates => settings.check_updates_on_start = enabled,

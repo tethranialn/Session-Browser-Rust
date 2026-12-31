@@ -1482,6 +1482,7 @@ mod tests {
             name: "Личное".into(),
             color: None,
             domain: None,
+            permission_defaults: Default::default(),
             tabs: vec![
                 WorkspaceTab {
                     identity: TabRef {
@@ -1524,6 +1525,7 @@ mod tests {
             name: "<Личное>".into(),
             color: Some("#5dbb9b".into()),
             domain: None,
+            permission_defaults: Default::default(),
             tabs: Vec::new(),
         }];
         let editable = groups_page_html(&groups, true);

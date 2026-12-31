@@ -748,6 +748,7 @@ fn selected_search_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::ui::toolbar::search_url;
 
     #[test]
     fn context_menu_command_ids_are_unique_and_outside_cef_builtin_range() {
